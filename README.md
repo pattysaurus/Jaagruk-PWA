@@ -1,6 +1,6 @@
 cd frontend
 npm install
-npm run dev# Jaaroach - Civic Engagement PWA
+npm run dev# Jaagruk - Civic Engagement PWA
 
 A modern, mobile-first Progressive Web App for civic engagement and urban issue reporting. **Vigilant & Resilient.**
 
@@ -174,4 +174,5 @@ For issues or feature requests, open a GitHub issue or contact the maintainers.
 
 ---
 
-**Jaaroach** - *Vigilant & Resilient* 🏛️
+**Jaagruk** - *Vigilant & Resilient* 🏛️
+
