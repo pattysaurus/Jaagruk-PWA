@@ -1,5 +1,81 @@
 import React, { useState, useEffect } from 'react';
 
+// ========== API CONFIG ==========
+// Vite injects env vars prefixed with VITE_ at build time. See frontend/.env.
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+/**
+ * Map a backend Issue document to the shape the existing JSX expects.
+ * The frontend was originally written around an in-memory state model;
+ * this adapter keeps the rest of the component unchanged.
+ */
+function normalizeIssue(raw) {
+  if (!raw) return null;
+  const extra = raw.extra || {};
+  return {
+    id: raw.id,
+    description: raw.description,
+    category: extra.category || '🛣️ Other',
+    address: extra.address || '',
+    locality: extra.locality || '',
+    coordinates: {
+      lat: raw.location?.lat ?? 0,
+      lng: raw.location?.lng ?? 0,
+    },
+    upvotes: raw.votes ?? 0,
+    userWhoReported: extra.userWhoReported || 'Anonymous',
+    status: extra.status || 'Pending Verification',
+    timestamp: raw.createdAt ? new Date(raw.createdAt).getTime() : Date.now(),
+    image: raw.image || null,
+  };
+}
+
+/**
+ * Derive a short title from the description for the backend.
+ * Backend requires a `title` field; the frontend never had one.
+ */
+function deriveTitle(description) {
+  if (!description) return 'Civic Issue';
+  const trimmed = description.trim();
+  if (trimmed.length <= 80) return trimmed;
+  return trimmed.slice(0, 77) + '...';
+}
+
+async function apiGet(path) {
+  const res = await fetch(`${API_BASE}${path}`);
+  if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
+  return res.json();
+}
+
+async function apiPostJson(path, body) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `POST ${path} failed: ${res.status}`);
+  }
+  return res.json();
+}
+
+/**
+ * POST multipart/form-data. Used for issue creation where we send the
+ * compressed image as a real file (not a dataURL).
+ */
+async function apiPostForm(path, formData) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.error || `POST ${path} failed: ${res.status}`);
+  }
+  return res.json();
+}
+
 const App = () => {
   // ========== FIRESTORM IGNITION STATE ==========
   const [isIgnited, setIsIgnited] = useState(false);
@@ -41,65 +117,12 @@ const App = () => {
   // ===== NEWS ACCORDION STATE =====
   const [expandedNewsIndex, setExpandedNewsIndex] = useState(null);
 
-  const [issues, setIssues] = useState(() => {
-    const saved = localStorage.getItem('issues');
-    if (saved) return JSON.parse(saved);
-    return [
-      {
-        id: 'ISS001',
-        description: 'Severe pavement erosion and pothole formation outside Lajpat Nagar Metro Pillar 12 causing vehicle damage and pedestrian hazards. Craters reaching 30cm depth. Multiple two-wheelers have already suffered tyre blowouts. The damage spans a 40-metre stretch and worsens with every rain shower.',
-        category: '🛣️ Potholes & Roads',
-        address: 'Lajpat Nagar Metro Pillar 12, South Delhi',
-        coordinates: { lat: 28.5677, lng: 77.2431 },
-        locality: 'South Delhi',
-        upvotes: 142,
-        userWhoReported: 'Jaagruk_LajpatNagar',
-        status: 'Escalated to Ministry',
-        timestamp: Date.now() - 86400000 * 7
-      },
-      {
-        id: 'ISS002',
-        description: 'Open sewer hazard adjacent to Safdarjung Market lane causing severe health risks. Multiple complaints ignored for 3+ months. Raw sewage overflow contaminating groundwater. Children playing nearby are at acute risk of waterborne disease. Stench radius extends 200 metres, affecting local businesses.',
-        category: '🕳️ Open Gutters',
-        address: 'Safdarjung Market Lane, Near Old Fort Road',
-        coordinates: { lat: 28.5672, lng: 77.2100 },
-        locality: 'South Delhi',
-        upvotes: 198,
-        userWhoReported: 'Jaagruk_SafdarjungResident',
-        status: 'Escalated to Ministry',
-        timestamp: Date.now() - 86400000 * 15
-      },
-      {
-        id: 'ISS003',
-        description: 'Massive garbage accumulation at Chandni Chowk junction blocking pedestrian pathway. Waste management failure persisting for weeks. Attracts rats and disease vectors. Several shopkeepers have filed prior MCD complaints that went unacknowledged. The junction is a major pedestrian transit node.',
-        category: '🗑️ Garbage Dumps',
-        address: 'Chandni Chowk Junction, Red Fort Area',
-        coordinates: { lat: 28.6506, lng: 77.2303 },
-        locality: 'Central New Delhi',
-        upvotes: 276,
-        userWhoReported: 'Jaagruk_OldDelhiWatch',
-        status: 'Resolved',
-        timestamp: Date.now() - 86400000 * 30
-      },
-      {
-        id: 'ISS004',
-        description: 'Six consecutive streetlights have been non-functional on Outer Ring Road near Munirka flyover for 11 days. The unlit zone creates acute accident risk after sunset. Two minor collision incidents already reported. NDPL has not responded to previous digital submissions.',
-        category: '💡 Dead Streetlights',
-        address: 'Outer Ring Road, Munirka Flyover Stretch',
-        coordinates: { lat: 28.5538, lng: 77.1733 },
-        locality: 'South West Delhi',
-        upvotes: 89,
-        userWhoReported: 'Jaagruk_MunirkaWatch',
-        status: 'Pending Verification',
-        timestamp: Date.now() - 86400000 * 11
-      }
-    ];
-  });
-
-  const [userUpvotes, setUserUpvotes] = useState(() => {
-    const saved = localStorage.getItem('userUpvotes');
-    return saved ? JSON.parse(saved) : [];
-  });
+  const [issues, setIssues] = useState([]);
+  const [issuesLoading, setIssuesLoading] = useState(true);
+  const [issuesError, setIssuesError] = useState(null);
+  // Tracks issues whose upvote request is in flight, so the button shows a
+  // pending state and the user can't double-tap before the server replies.
+  const [upvotingIds, setUpvotingIds] = useState(new Set());
 
   const [reportStep, setReportStep] = useState(1);
   const [reportData, setReportData] = useState({
@@ -131,8 +154,26 @@ const App = () => {
   }, [user]);
   useEffect(() => { localStorage.setItem('activePage', activePage); }, [activePage]);
   useEffect(() => { localStorage.setItem('activeTab', activeTab); }, [activeTab]);
-  useEffect(() => { localStorage.setItem('issues', JSON.stringify(issues)); }, [issues]);
-  useEffect(() => { localStorage.setItem('userUpvotes', JSON.stringify(userUpvotes)); }, [userUpvotes]);
+
+  // ========== FETCH ISSUES FROM API ON MOUNT ==========
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setIssuesLoading(true);
+        setIssuesError(null);
+        const data = await apiGet('/issues');
+        if (!cancelled) {
+          setIssues(data.map(normalizeIssue).filter(Boolean));
+        }
+      } catch (err) {
+        if (!cancelled) setIssuesError(err.message);
+      } finally {
+        if (!cancelled) setIssuesLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   // ========== FIRESTORM IGNITION TIMEOUT ==========
   useEffect(() => {
@@ -218,12 +259,35 @@ const App = () => {
   };
 
   // ========== UPVOTE HANDLER ==========
-  const handleUpvote = (issueId, e) => {
+  // Optimistic UI: bump the count locally first, then confirm with the server.
+  // The server is the source of truth — it dedupes by voter-hash and returns
+  // 409 if this client already upvoted.
+  const handleUpvote = async (issueId, e) => {
     e.stopPropagation();
     if (!user) { alert('Please log in to upvote'); return; }
-    if (userUpvotes.includes(issueId)) { alert('You have already upvoted this issue'); return; }
-    setUserUpvotes([...userUpvotes, issueId]);
-    setIssues(issues.map(issue => issue.id === issueId ? { ...issue, upvotes: issue.upvotes + 1 } : issue));
+    if (upvotingIds.has(issueId)) return; // already in flight
+
+    setUpvotingIds(prev => new Set(prev).add(issueId));
+    setIssues(prev => prev.map(issue =>
+      issue.id === issueId ? { ...issue, upvotes: issue.upvotes + 1 } : issue
+    ));
+
+    try {
+      await apiPostJson(`/issues/${issueId}/upvote`, {});
+    } catch (err) {
+      // Server rejected (already voted, network error, etc). Roll back the
+      // optimistic bump so the UI matches reality.
+      setIssues(prev => prev.map(issue =>
+        issue.id === issueId ? { ...issue, upvotes: issue.upvotes - 1 } : issue
+      ));
+      alert(err.message || '❌ Could not record upvote');
+    } finally {
+      setUpvotingIds(prev => {
+        const next = new Set(prev);
+        next.delete(issueId);
+        return next;
+      });
+    }
   };
 
   // ========== IMAGE HANDLER ==========
@@ -266,28 +330,44 @@ const App = () => {
   };
 
   // ========== PUBLISH REPORT ==========
-  const handlePublishReport = () => {
+  const handlePublishReport = async () => {
     if (!reportData.category || !reportData.description || !reportData.address || !reportData.coordinatesLocked) {
       alert('Please complete all required steps');
       return;
     }
-    const newIssue = {
-      id: 'ISS' + Date.now(),
-      description: reportData.description,
-      category: reportData.category,
-      address: reportData.address,
-      locality: reportData.locality,
-      coordinates: reportData.coordinates,
-      upvotes: 0,
-      userWhoReported: user.username,
-      status: 'Pending Verification',
-      timestamp: Date.now()
-    };
-    setIssues([newIssue, ...issues]);
-    alert('✅ Report Published Successfully to the Public Ledger!');
-    setReportData({ image: null, imagePreview: null, category: '', description: '', locality: '', address: '', coordinates: null, coordinatesLocked: false });
-    setReportStep(1);
-    setActiveTab('explore');
+    if (!reportData.imagePreview) {
+      alert('Please add an evidence photo');
+      return;
+    }
+
+    try {
+      // Convert the dataURL preview back into a real Blob so multer accepts it
+      // as a multipart 'image' field. The dataURL is JPEG from canvas compression.
+      const blob = await (await fetch(reportData.imagePreview)).blob();
+      const formData = new FormData();
+      const fileName = `issue-${Date.now()}.jpg`;
+      formData.append('image', blob, fileName);
+      formData.append('title', deriveTitle(reportData.description));
+      formData.append('description', reportData.description);
+      formData.append('lat', String(reportData.coordinates.lat));
+      formData.append('lng', String(reportData.coordinates.lng));
+      formData.append('category', reportData.category);
+      formData.append('address', reportData.address);
+      formData.append('locality', reportData.locality);
+      formData.append('userWhoReported', user.username);
+      formData.append('status', 'Pending Verification');
+
+      const created = await apiPostForm('/issues', formData);
+      const normalized = normalizeIssue(created);
+      if (normalized) setIssues([normalized, ...issues]);
+
+      alert('✅ Report Published Successfully to the Public Ledger!');
+      setReportData({ image: null, imagePreview: null, category: '', description: '', locality: '', address: '', coordinates: null, coordinatesLocked: false });
+      setReportStep(1);
+      setActiveTab('explore');
+    } catch (err) {
+      alert('❌ Failed to publish report: ' + err.message);
+    }
   };
 
   // ========== FILTER & SORT ISSUES ==========
@@ -667,16 +747,34 @@ const App = () => {
                 {selectedIssue.category}
               </div>
 
-              {/* Issue Image Placeholder */}
-              <div style={{
-                width: '100%', height: '220px',
-                background: 'linear-gradient(135deg, rgba(244,63,94,0.12) 0%, rgba(17,24,39,0.8) 100%)',
-                borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                marginBottom: '24px', border: '1px solid #1e2d45', flexDirection: 'column', gap: '8px'
-              }}>
-                <div style={{ fontSize: '48px' }}>📷</div>
-                <div style={{ fontSize: '13px', color: '#4b5563' }}>Evidence photo — metadata stripped</div>
-              </div>
+              {/* Issue Image */}
+              {selectedIssue.image ? (
+                <img
+                  src={selectedIssue.image}
+                  alt="Evidence"
+                  style={{
+                    width: '100%', maxHeight: '320px',
+                    objectFit: 'cover', borderRadius: '12px',
+                    marginBottom: '8px', border: '1px solid #1e2d45',
+                    background: 'rgba(15,23,42,0.5)'
+                  }}
+                />
+              ) : (
+                <div style={{
+                  width: '100%', height: '220px',
+                  background: 'linear-gradient(135deg, rgba(244,63,94,0.12) 0%, rgba(17,24,39,0.8) 100%)',
+                  borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  marginBottom: '24px', border: '1px solid #1e2d45', flexDirection: 'column', gap: '8px'
+                }}>
+                  <div style={{ fontSize: '48px' }}>📷</div>
+                  <div style={{ fontSize: '13px', color: '#4b5563' }}>Evidence photo — metadata stripped</div>
+                </div>
+              )}
+              {selectedIssue.image && (
+                <div style={{ fontSize: '11px', color: '#4b5563', marginBottom: '24px', fontStyle: 'italic' }}>
+                  Evidence photo — metadata stripped
+                </div>
+              )}
 
               {/* Full Description */}
               <div style={{ marginBottom: '20px' }}>
@@ -927,6 +1025,20 @@ const App = () => {
                               {issue.category}
                             </div>
 
+                            {/* Evidence thumbnail */}
+                            {issue.image && (
+                              <img
+                                src={issue.image}
+                                alt=""
+                                style={{
+                                  width: '100%', height: '140px',
+                                  objectFit: 'cover', borderRadius: '8px',
+                                  marginBottom: '12px', border: '1px solid #1e2d45',
+                                  background: 'rgba(15,23,42,0.5)'
+                                }}
+                              />
+                            )}
+
                             {/* Truncated Description Snippet */}
                             <div style={{
                               fontSize: '14px', color: '#f1f5f9', fontWeight: '600',
@@ -977,15 +1089,15 @@ const App = () => {
                             <div style={{ display: 'flex', gap: '8px' }}>
                               <button
                                 onClick={(e) => handleUpvote(issue.id, e)}
-                                disabled={userUpvotes.includes(issue.id)}
+                                disabled={upvotingIds.has(issue.id)}
                                 style={{
                                   flex: '1', padding: '8px',
-                                  background: userUpvotes.includes(issue.id) ? 'rgba(148,163,184,0.15)' : 'rgba(244,63,94,0.18)',
+                                  background: upvotingIds.has(issue.id) ? 'rgba(148,163,184,0.15)' : 'rgba(244,63,94,0.18)',
                                   border: 'none', borderRadius: '7px',
-                                  color: userUpvotes.includes(issue.id) ? '#94a3b8' : '#f43f5e',
+                                  color: upvotingIds.has(issue.id) ? '#94a3b8' : '#f43f5e',
                                   fontSize: '12px', fontWeight: '700',
-                                  cursor: userUpvotes.includes(issue.id) ? 'not-allowed' : 'pointer',
-                                  opacity: userUpvotes.includes(issue.id) ? 0.6 : 1,
+                                  cursor: upvotingIds.has(issue.id) ? 'wait' : 'pointer',
+                                  opacity: upvotingIds.has(issue.id) ? 0.6 : 1,
                                   transition: 'all 0.2s'
                                 }}
                               >
@@ -1596,6 +1708,17 @@ const App = () => {
                       const chrono = getChronoDisplay(issue);
                       return (
                         <div key={issue.id} style={{ ...cardBase }}>
+                          {issue.image && (
+                            <img
+                              src={issue.image}
+                              alt=""
+                              style={{
+                                width: '100%', height: '160px',
+                                objectFit: 'cover', borderRadius: '8px',
+                                marginBottom: '12px', border: '1px solid #1e2d45'
+                              }}
+                            />
+                          )}
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
                             <div style={{ minWidth: 0 }}>
                               <div style={{ fontSize: '11px', color: '#f59e0b', fontWeight: '700', marginBottom: '4px', textTransform: 'uppercase' }}>{issue.category}</div>
