@@ -3,15 +3,17 @@
  * Runs after multer so `req.file` is populated.
  *
  * `extra` is a flexible JSON blob of frontend-only fields (category,
- * address, locality, userWhoReported, status). We accept any of these as
- * optional form fields and pack them into a single object.
+ * address, locality, status). We accept any of these as optional form fields
+ * and pack them into a single object.
+ *
+ * Note: `userWhoReported` is NOT in the whitelist — the server sets it from
+ * `req.user.username` (set by requireAuth middleware) so the client can't
+ * impersonate another user.
  */
 const ALLOWED_EXTRA_KEYS = [
   'category',
   'address',
   'locality',
-  'userWhoReported',
-  'status',
 ];
 
 export function validateIssue(req, res, next) {

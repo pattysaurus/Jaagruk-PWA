@@ -28,6 +28,14 @@ const PointSchema = new Schema(
   { _id: false }
 );
 
+// Status enum used by both the schema and the admin status-change route.
+// Kept here so they can't drift.
+export const ISSUE_STATUSES = [
+  'Pending Verification',
+  'Escalated to Ministry',
+  'Resolved',
+];
+
 const IssueSchema = new Schema(
   {
     title: { type: String, required: true, trim: true, maxlength: 200 },
@@ -37,11 +45,24 @@ const IssueSchema = new Schema(
     imageUrl: { type: String, required: true },
     imageKey: { type: String, required: true },
 
+    // Owner
+    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+
     // Location
     location: { type: PointSchema, required: true },
 
     // Engagement
     votes: { type: Number, default: 0, min: 0 },
+
+    // Moderation status. Promoted out of `extra` in Phase 2.2 so admins can
+    // change it directly via PATCH. Existing docs pre-migration still have
+    // their old `extra.status`; see scripts/migrateStatusField.js.
+    status: {
+      type: String,
+      enum: ISSUE_STATUSES,
+      default: 'Pending Verification',
+      index: true,
+    },
 
     // Moderation - flags default false; populated by Phase 2 features.
     flags: {
@@ -50,8 +71,9 @@ const IssueSchema = new Schema(
     },
 
     // Free-form metadata from the client (category, address, locality,
-    // userWhoReported, status, etc.). Schema.Types.Mixed so we don't have
-    // to redeclare the shape every time the frontend adds a field.
+    // userWhoReported, etc.). Schema.Types.Mixed so we don't have to redeclare
+    // the shape every time the frontend adds a field. Note: `status` is NOT
+    // in here anymore — it lives at the top level now.
     extra: { type: Schema.Types.Mixed, default: {} },
   },
   { timestamps: true }

@@ -7,11 +7,22 @@ import morgan from 'morgan';
 import { connectDB } from './config/db.js';
 import healthRouter from './routes/health.js';
 import issuesRouter from './routes/issues.js';
+import authRouter from './routes/auth.js';
+import adminRouter from './routes/admin.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { log, error as logError } from './utils/logger.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'http://localhost:3000';
+
+// Fail fast in production if JWT_SECRET is missing. In dev we let it slide
+// so a fresh clone can boot — the signin/signup endpoints will throw at
+// request time with a clear message instead.
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  // eslint-disable-next-line no-console
+  console.error('[jaagruk] FATAL: JWT_SECRET is required in production');
+  process.exit(1);
+}
 
 const app = express();
 
@@ -45,7 +56,9 @@ app.get('/', (_req, res) => {
 });
 
 app.use('/api/health', healthRouter);
+app.use('/api/auth', authRouter);
 app.use('/api/issues', issuesRouter);
+app.use('/api/admin', adminRouter);
 
 // 404 for unknown /api/* paths
 app.use((req, res, next) => {
