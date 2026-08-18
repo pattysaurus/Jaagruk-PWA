@@ -6,6 +6,7 @@ import { AuthPage } from './pages/AuthPage.jsx';
 import { AdminLoginPage } from './pages/AdminLoginPage.jsx';
 import { AdminDashboard } from './pages/AdminDashboard.jsx';
 import MainApp from './MainApp.jsx';
+import MapPage from './pages/MapPage.jsx';
 
 /**
  * Top-level route map. Order of Routes doesn't matter — React Router picks
@@ -36,6 +37,7 @@ export default function App() {
             </ProtectedRoute>
           }
         />
+        <Route path="/demo-map" element={<MapPage fixedFullBleed />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       <ConfirmDialogHost />

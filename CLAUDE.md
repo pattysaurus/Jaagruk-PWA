@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+> **Required reading:** Before doing anything in this repo, read [`FUTURE_PLANS.md`](./FUTURE_PLANS.md) so you know what's planned, in progress, or parked. **You must update it** when work in this session changes a planned item's status (started, completed, deferred, dropped) or surfaces a new idea/concern/risk. One line in the change log, flip the status tag, done. This file is the single source of truth for intent — don't duplicate its content elsewhere.
+
 ## Project: Jaagruk (जागरूक) — Civic Issue Reporting PWA
 
 Anonymous, mobile-first Progressive Web App for reporting Delhi civic issues (potholes, broken streetlights, garbage dumps, open sewers, etc.). Tagline: **"Vigilant & Resilient."**

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from './lib/api.js';
 import { useAuth } from './lib/auth.jsx';
+import MapPage from './pages/MapPage.jsx';
 
 /**
  * Map a backend Issue document to the shape the existing JSX expects.
@@ -793,6 +794,7 @@ const MainApp = () => {
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
             {[
               { label: '🏠 Home', page: 'home' },
+              { label: '🗺️ Map', page: 'map' },
               { label: '📰 News & Facts', page: 'news' },
               { label: 'ℹ️ About Platform', page: 'about' },
               { label: `👤 ${user.username}`, page: 'profile' }
@@ -829,7 +831,22 @@ const MainApp = () => {
           </div>
         </div>
 
+        {/* ===== MAP PAGE (full-bleed — breaks out of the 78/22 grid) ===== */}
+        {activePage === 'map' && (
+          <div style={{ position: 'relative', height: 'calc(100vh - 80px)', overflow: 'hidden' }}>
+            <MapPage
+              onPinOpen={(pin) => {
+                // The map pin IDs are backend `id`s (already normalized),
+                // so we can look them up directly in `issues`.
+                setActiveTab('explore');
+                setSelectedIssueId(pin.id);
+              }}
+            />
+          </div>
+        )}
+
         {/* ===== TWO-COLUMN LAYOUT (78% main / 22% sidebar) ===== */}
+        {activePage !== 'map' && (
         <div style={{
           display: 'grid',
           gridTemplateColumns: '1fr 280px',
@@ -1715,6 +1732,7 @@ const MainApp = () => {
             </div>
           </div>
         </div>
+        )}
       </div>
     );
   }
