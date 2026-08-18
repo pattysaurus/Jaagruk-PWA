@@ -15,114 +15,192 @@
 
 - `[ ]` — planned, not started
 - `[~]` — in progress
-- `[x]` — shipped (move to **Shipped** section below)
+- `[x]` — shipped (rolled into **Change log**)
 - `[?]` — deferred / parked, needs a decision later
 - `[!]` — blocked on something
 
 ---
 
-## Roadmap (prioritized)
+## Build order (top-to-bottom, single sequence)
+
+> Every item assumes the items above it are done. Total ~15 days of remaining work.
+
+**Tier 1 — Stop the bleeding (trust + safety):** **K → C → A**
+**Tier 2 — Complete the moderation pipeline:** **I → E → L** *(D is absorbed into L)*
+**Tier 3 — Surface the work to humans:** **M → B → N**
+**Tier 4 — Real-time + social:** **H → G**
+**Tier 5 — Polish + infra:** **J → refresh-token → forgot-password → search → service worker**
+**Tier 6 — Payoff + quality:** **digest → tests + ESLint**
+
+---
+
+## Roadmap
 
 ### Phase 3 — Trust, moderation & visual features
 
-#### A. Duplicate & stale-image detection (top priority)
-**Why:** A person uploading an old / solved / recycled photo is the most direct abuse vector. Schema is already shaped for this — we just need the logic.
+#### A. Duplicate & stale-image detection
+**Why:** Closes the "same photo uploaded twice" / "recycled photo" class of abuse. Schema is already shaped for this.
 - [ ] **Perceptual hash (pHash) on upload** — server computes a 64-bit hash from the image, stores it on `Issue.imageHash`. On submit, query for nearby hashes (`hammingDistance <= 5`) within a geo-radius. Flag matches as "possible duplicate."
-- [x] **Geo map view (Snap-Map style) — slice #1 PARTIAL 2026-08-13 / status corrected 2026-08-15** — `/demo-map` route + in-dashboard `🗺️ Map` tab. **Stack is Leaflet + react-leaflet** (`leaflet@^1.9.4`, `react-leaflet@^4.2.1`) — **NOT Maplibre.** The earlier note claiming `maplibre-gl@^6.3.0` is wrong; the 2026-08-13 "ship" was never committed. Current `MapPage.jsx` (272 lines, untracked) renders CartoDB Dark Matter tiles, status-colored `CircleMarker` pins, click → preview popup, `fitBounds` to all pins, demo-mode fallback (`MOCK_PINS`) when `/api/issues` fails, and an in-dashboard mount wrapped in `position: relative; height: calc(100vh - 80px); overflow: hidden` so the nav header sits above the map cleanly. `toPin()` at `MapPage.jsx:27-29` silently drops issues where `lat === 0 && lng === 0` (failed GPS at submit time).
-  - [x] **Slice #2 — Snap-Map + Google-Maps polish (shipped 2026-08-18, commit 7632820)** — 32px image-thumbnail pins (44px when active) with status-colored ring, Snap-Map-style story card on click (image header, status pill, category, title, locality, description, upvotes, "Open details"), pin clustering via `react-leaflet-cluster@2.1.0` + `leaflet.markercluster` (React-18-compatible; the 4.x line peer-deps React 19), dark/light tile toggle (CartoDB Dark Matter + Voyager) persisted in `localStorage`, custom Leaflet control cluster (locate-me + tile-toggle), locate-me with pulsing accuracy halo, `flyTo` on pin click + dashed pulsing ring on active pin, pop-in keyframe animation, collapsible footer legend (collapsed state persisted). `MapPage.jsx` is now ~480 lines (was 272). Still parked from original slice #2: backend `$near` viewport query, "Report from here" button, locality search/jump.
-- [ ] **EXIF recency check** — reject uploads where EXIF `DateTimeOriginal` is > 30 days old, or where EXIF is entirely absent (screenshots / recycled images). Use `exifr`. Soft-warn, don't hard-block — let the user confirm "yes, this is from my archive."
-- [ ] **Geo-cluster dedupe suggestion** — before submit, if 3+ issues of the same category exist within 100m in the last 7 days, show the citizen a "looks like a duplicate — view existing?" prompt. Pure frontend check against `GET /api/issues?near=`.
-- **Dependencies:** none new if pHash is hand-rolled; `exifr` (~50KB) otherwise.
+- [ ] **EXIF / capture-time recency check** — reject uploads where EXIF `DateTimeOriginal` is > 30 days old. For draft submissions (Feature **K**), fall back on `Draft.capturedAt` so the absence of EXIF isn't a problem. Soft-warn, don't hard-block — let the user confirm "yes, this is from my archive." Use `exifr` (~50 KB).
+- [ ] **Geo-cluster dedupe suggestion** — before submit, if 3+ issues of the same category exist within 100 m in the last 7 days, show the citizen a "looks like a duplicate — view existing?" prompt. Pure frontend check against `GET /api/issues?near=`.
+- **Dependencies:** none new if pHash is hand-rolled; `exifr` otherwise.
 - **Effort:** ~1–2 days.
 
-#### B. Citizen "mark as resolved" + auto-expiry
-**Why:** Crowdsources cleanup of solved problems. Directly addresses the "old solved pic still has upvotes" problem.
-- [ ] **Citizen button** "I think this is resolved" on each issue → POSTs to a new endpoint, moves issue to admin moderation queue with `pendingResolution: true`.
-- [ ] **Admin "Resolved" tab filter** — surface pending-resolution issues first.
-- [ ] **Auto-archive rule** — issues marked Resolved by admin auto-hide from public feed after 30 days (still in DB, still findable via search).
-- [ ] **Auto-decay rule** — issues with `votes < 2` and no admin action for 14 days drop off the public feed.
-- **Dependencies:** none new.
-- **Effort:** ~1 day.
+> **Cross-ref:** pHash and dedupe run *inside* the draft-submit pipeline (Feature **K**) so a flagged submission can still be saved with the user-visible "duplicate" warning, not lost.
 
 #### C. Per-user upload rate limit
 **Why:** Cheap defense against a single bad actor flooding the feed. `express-rate-limit` is already a dep.
-- [ ] Apply rate limiter to `POST /api/issues` — e.g. 10 reports / hour / user, 30 / day / user.
-- [ ] Add a 24h new-account cooldown: if `User.createdAt` < 24h ago, uploads go straight to admin queue instead of public feed.
+- [ ] Apply rate limiter to `POST /api/drafts` — e.g. 10 captures / hour / user, 30 / day / user.
+- [ ] Apply the same limiter to `POST /api/drafts/:id/submit`.
+- [ ] Add a 24 h new-account cooldown: if `User.createdAt` < 24 h ago, submissions land in the admin queue instead of the public feed.
+- [ ] Once Feature **K** is GA, deprecate the legacy `POST /api/issues` route's limiter — drafts are the canonical path.
 - **Dependencies:** none new.
-- **Effort:** ~2 hours.
-
-#### D. AI-generated / stock-photo image detection
-**Why:** `flags.aiGenerated` is already in the schema; we just need to populate it from a real signal instead of an admin toggle.
-- [ ] Pick a provider (Hive, Illuminarty, Sightengine — evaluate cost/accuracy trade-off).
-- [ ] Async pipeline: on S3 upload success, enqueue an image-classification job. Don't block the upload response.
-- [ ] When classifier returns high confidence, set `flags.aiGenerated = true` and push to admin queue.
-- **Dependencies:** one external API + a tiny job runner (BullMQ + Redis, or just a setInterval for now).
-- **Effort:** ~2 days including provider eval.
+- **Effort:** ~2 hours (refit into draft endpoints, plus the legacy tap-down).
 
 #### E. Abusive-language filter (Hindi + English)
 **Why:** Schema-side defense against slurs / spam in titles and descriptions.
 - [ ] Pick library (e.g. `bad-words` for English, curated Hindi wordlist or a small LLM call for Hindi).
-- [ ] Run on submit, before write. Replace flagged words with `***`, or hard-reject if density is too high.
+- [ ] Run on `POST /api/drafts/:id/submit`, before the Issue write. Replace flagged words with `***`, or hard-reject if density is too high.
 - [ ] Log rejections so admins can tune the list.
-- **Dependencies:** one of: `bad-words` (~10KB), or an LLM call (cost per submit).
+- **Dependencies:** one of: `bad-words` (~10 KB), or an LLM call (cost per submit).
 - **Effort:** ~1 day.
 - **Decision needed:** library vs LLM call — both work; library is free but weaker on Hindi.
 
-#### F. Geo map view (Snap-Map style)
-**Why:** Killer demo feature. The 2dsphere index on `Issue.location` is already in place.
-- [ ] Add a `/map` route in `MainApp.jsx`, full-screen Leaflet + OSM tiles.
-- [ ] Use Mongo `$near` query (`Issue.find({ location: { $near: { $maxDistance: 5000, $geometry: ... } } })`) to load issues in viewport.
-- [ ] Pin clustering at low zoom, individual pins at high zoom.
-- [ ] Tap pin → issue preview card with image, votes, status.
-- [ ] "Report from here" button on the map → opens the report flow with lat/lng pre-filled.
-- **Dependencies:** `leaflet` + `react-leaflet` (~150KB total). Deliberate new-dep decision — `CLAUDE.md` flags new deps as needing user sign-off.
-- **Effort:** ~3 days.
-- **Decision needed:** Leaflet+OSM (free, no key) vs Mapbox (smoother, needs token).
-
-#### G. Real-time updates (SSE)
-**Why:** Pairs naturally with the map — new pins drop in live, upvotes update without refresh.
-- [ ] Add `/api/stream` SSE endpoint on the backend. Emits events: `issue.created`, `issue.updated`, `issue.voted`.
-- [ ] Frontend `EventSource` client, reconnects on drop, falls back to polling if SSE unavailable.
-- [ ] Only for the public feed + map view; admin dashboard can poll.
-- **Dependencies:** none new (SSE is native). Could use `eventsource-polyfill` for older browsers.
-- **Effort:** ~1 day.
-
-#### H. Comments / threaded discussion
-**Why:** Lets citizens add updates ("the work started today," "still broken after the rain") without spawning duplicate issues.
-- [ ] New `Comment` model: `{ issueId, userId, body, createdAt, hidden }`.
-- [ ] `GET /api/issues/:id/comments`, `POST /api/issues/:id/comments` (auth required, rate-limited same as issues).
-- [ ] Admin can hide a single comment without deleting it.
-- [ ] Frontend: thread under each issue card in the explore feed and on the map pin.
-- **Dependencies:** none new.
-- **Effort:** ~2 days.
-
 #### I. Audit log for admin actions
-**Why:** Compliance + debugging "who banned this user / why was this deleted."
+**Why:** Compliance + debugging "who banned this user / why was this deleted / which submission was auto-corrected." Required to ship *before* Feature **L**, because L's `autoCorrected: true` flag must be auditable.
 - [ ] New `AuditEvent` model: `{ actorId, action, targetType, targetId, meta, createdAt }`.
 - [ ] Wrap every admin endpoint to write an event after success.
 - [ ] Admin Dashboard → new "Audit" tab (read-only timeline).
 - **Dependencies:** none new.
 - **Effort:** ~1 day.
 
-#### J. Soft-delete with restore window
-**Why:** Mistakes happen; admins shouldn't be able to permanently nuke an issue with one click.
-- [ ] Add `deletedAt` and `deletedBy` to Issue and User.
-- [ ] `DELETE` endpoints set `deletedAt` instead of removing.
-- [ ] Restore endpoint (admin-only) clears `deletedAt`.
-- [ ] Cron: hard-delete rows where `deletedAt < now - 30 days`.
-- **Dependencies:** none new; cron can be a `setInterval` in `server.js` for now.
+#### B. Citizen "mark as resolved" + auto-expiry/auto-decay
+**Why:** Crowdsources cleanup of solved problems. Directly addresses the "old solved pic still has upvotes" problem.
+- [ ] **Citizen button** "I think this is resolved" on each issue → POSTs to a new endpoint, moves issue to admin moderation queue with `pendingResolution: true`.
+- [ ] **Admin "Resolved" tab filter** — surface pending-resolution issues first.
+- [ ] **Auto-archive rule** — issues marked Resolved by admin auto-hide from the public feed after 30 days (still in DB, still findable via search).
+- [ ] **Auto-decay rule** — issues with `votes < 2` and no admin action for 14 days drop off the public feed. Uses `Issue.department` (Feature **M**) so each decay appears under the right department's queue.
+- **Dependencies:** Feature **I** (every "resolved" / "decayed" event is audit-logged).
 - **Effort:** ~1 day.
 
-### Phase 4 — Quality of life & PWA
+#### J. Soft-delete with restore window
+**Why:** Mistakes happen; admins shouldn't permanently nuke an issue with one click.
+- [ ] Add `deletedAt` and `deletedBy` to `Issue` and `User`.
+- [ ] `DELETE` endpoints set `deletedAt` instead of removing.
+- [ ] Restore endpoint (admin-only) clears `deletedAt`.
+- [ ] Cron: hard-delete rows where `deletedAt < now - 30 days`. (Same `setInterval` pattern used for drafts expiry.)
+- **Dependencies:** Feature **I** (the delete and restore events must be audited).
+- **Effort:** ~1 day.
 
-- [ ] **Service worker + offline support** — installable offline, queue reports for upload when back online. `manifest.json` is already in place.
-- [ ] **Forgotten-password / email verification** — needs an email provider decision (SES? Resend?).
-- [ ] **Refresh-token rotation** — shorten JWT TTL to 1h, add a refresh endpoint.
-- [ ] **Search beyond substring** — Mongo text index on `title + description`, debounced server-side search.
-- [ ] **Tests + ESLint config** — currently zero. CLAUDE.md says don't add a runner without user sign-off — this is the sign-off moment.
-- [ ] **Newspaper-style "today's digest" view** — once a day, surface trending issues by locality.
+#### N. Map view — finishing work
+**Why:** Slice #1 + slice #2 of the Snap-Map view are shipped. Three map-side items remain open from the original slice #2 plan.
+- [ ] **Backend `$near` viewport query** — `GET /api/issues?near=lng,lat,maxMeters` so the frontend only fetches issues in the current map bounds, not the full list. Already possible today (2dsphere index is in place).
+- [ ] **"Report from here" button** on the map → opens the Feature **K** capture flow with `lat,lng` pre-filled.
+- [ ] **Locality search / jump** — type a locality, map pans + opens draft-pre-filled at that pin.
+- **Dependencies:** Feature **K** (the report flow lives in K now).
+- **Effort:** ~1 day.
 
-### Parked / decisions pending
+### Phase 4 — Quality of life, PWA & safety pipeline
+
+#### K. Quick-capture / draft flow (in-app camera + GPS stamp + deadline)
+**Why:** The current `ReportIssue` modal accepts a previously-taken photo. That's the most direct abuse vector (gallery, screenshots, recycled images). Routing every photo through an in-app camera lets us prove the shot was taken by Jaagruk at the GPS+time we stamped, and lets users defer form-filling until later.
+
+- [ ] **In-app integrated camera only** — new `<CaptureCamera>` component using `navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })`. No file picker, no gallery, no OS camera fallback. On unsupported origins, show a screen explaining the requirement instead of degrading.
+- [ ] **Capture-time stamp** — on shutter click, capture `lat,lng` (`geolocation`, Delhi fallback `28.6139, 77.2090`) + `capturedAt` (device clock) and write them into the draft. Photo goes to S3 under `drafts/<userId>/<uuid>.<ext>` (NOT `issues/`) so it's bound to a user, not a published issue.
+- [ ] **Draft model + endpoints** — new `Draft` model `{ userId, imageKey, capturedAt, location:{lat,lng}, expiresAt, status:'active'|'submitted'|'expired'|'discarded', submittedIssueId? }`. Endpoints: `POST /api/drafts`, `GET /api/drafts/me`, `POST /api/drafts/:id/submit`, `DELETE /api/drafts/:id`. On submit: copy S3 object from `drafts/` → `issues/`, run validation chain (recency + language + AI content + category match), create the `Issue` in one transaction-like flow, mark draft `submitted`.
+- [ ] **Expiry deadline** — drafts auto-expire after a configurable TTL (default **24 h**, env var `DRAFT_TTL_HOURS`). User can extend once, then they expire. Cron via `setInterval` in `server.js`.
+- [ ] **Drafts UI** — `MainApp.jsx` Report tab gets a new "Drafts" sub-section (bell icon with badge). Card per draft shows thumbnail + countdown to expiry + "Finish report" + "Discard." After submit, the card flips to the new issue.
+- [ ] **Soft cap per user** — max e.g. 10 active drafts (configurable). Oldest is purged on the next capture so the cap isn't abused as cheap storage.
+- [ ] **Mobile polish** — portrait-first, full-bleed preview, safe-area insets, rear-camera hint, shutter feedback (haptic if available), keep-screen-awake while capture screen is open.
+- [ ] **Hook into Phase 3.A + L + E** — recency (EXIF vs `capturedAt`, **A**), language filter (**E**), and AI content validation (**L**) all run on `POST /api/drafts/:id/submit`, not on `POST /api/issues` directly. Flagged submissions are still saved with corrected metadata (per the smart-categorization rule in **L**).
+- **Open decisions:**
+  - Expiry TTL (24 h default proposed).
+  - S3 strategy on promote: copy (recoverable) vs move (cheaper). Recommend copy + cleanup after 7 d.
+  - Offline drafts: defer to the service-worker pass (later in this phase).
+- **Dependencies:** none new.
+- **Effort:** ~3 days (camera UX is the slow part).
+
+#### L. Smart content validation (AI: "is this image a real, on-topic issue?")
+**Why:** Friend-sourced scope change (2026-08-18). A user uploading an old / solved / recycled photo is one abuse vector; another is uploading *something irrelevant* (a tree, a meme, a screenshot, NSFW, a stock photo). The AI should verify the **content**, not the provenance — and on category mismatch, *auto-correct* instead of rejecting.
+- [ ] **Relevance** — does the image plausibly depict a civic issue? Reject if not.
+- [ ] **Quality / clarity** — is resolution, focus, and lighting sufficient to verify the issue? Flag for retake if not.
+- [ ] **Category match** — does the image match the user-selected category? On mismatch → don't reject; auto-correct/suggest the accurate title + category and tag the issue `autoCorrected: true` so admins can audit.
+- [ ] **NSFW / abusive content** — reject or hide, mirror the language filter (**E**).
+- [ ] **Provider pick** — Hive / Sightengine / a Claude vision call. Decision tree: Claude vision for v1 (free+fast to start); upgrade to a dedicated classifier once volume justifies it.
+- [ ] **Async pipeline** — on S3 upload success (both draft-submit and any legacy flow), enqueue a classification job. Don't block the response. `setInterval` runner is fine for v1; BullMQ + Redis later.
+- [ ] **Schema fields** — extend `Issue.flags`: `{ aiGenerated?, nsfw?, autoCorrected?, validationConfidence?, validationNote? }`.
+- [ ] **Frontend banner** — when `autoCorrected` is set, show a non-blocking banner on the issue detail "We updated the title/category based on the photo — tap to review."
+- [ ] **Wire into `POST /api/drafts/:id/submit`** (canonical entry point) AND keep `POST /api/issues` working for any legacy flow until deprecation.
+- [ ] **`autoCorrected` writes an `AuditEvent`** (Feature **I**).
+- **Open decisions:**
+  - Provider + cost ceiling (Claude vision is the simplest starting point; revisit when we have real volume).
+  - Hard-reject vs auto-correct threshold (suggest: confidence < 0.5 → auto-correct and flag; < 0.3 → reject outright).
+- **Dependencies:** one provider API + a small job runner. **CLAUDE.md says new deps need user sign-off** — confirm before adding anything beyond `node-fetch`/`undici`.
+- **Effort:** ~2 days.
+- **Absorbs the old "D — AI-generated / stock-photo detection" item** — the `aiGenerated` flag is still populated, but as a secondary signal inside this same call, not a standalone pipeline.
+
+#### M. Department routing (geo + category → responsible authority)
+**Why:** Citizens shouldn't have to know whether a pothole is MCD, PWD, or NDMC. Aggregate by location + category, tag each issue with the responsible department, and surface that to admins (and later to a public digest).
+- [ ] `Department` reference table — small static seed (MCD, PWD, Delhi Jal Board, BSES Rajdhani / Tata Power Delhi, NDMC, etc.) keyed off `category × locality`. Lives in `backend/src/config/departments.js` for v1; refactor to a `Department` Mongo collection when we expand beyond Delhi.
+- [ ] On every new `Issue` (draft-submit or legacy route), set `Issue.department` from the lookup. Pure sync — no AI here, just a deterministic rule.
+- [ ] Admin Dashboard → new filter chip "By department" alongside the existing status / user filters.
+- [ ] Public explore feed → small department pill on each issue card (subtle).
+- [ ] "Today's digest" view (Phase 4) gets a per-department breakdown as a natural extension.
+- **Open decisions:** locality coverage for v1 (Central Delhi only? All of Delhi?); how to handle "unknown department" rows (queue for admin assignment vs. silently drop).
+- **Dependencies:** none new.
+- **Effort:** ~1 day.
+
+#### H. Comments / threaded discussion
+**Why:** Lets citizens add updates ("the work started today," "still broken after the rain") without spawning duplicate issues.
+- [ ] New `Comment` model: `{ issueId, userId, body, createdAt, hidden }`.
+- [ ] `GET /api/issues/:id/comments`, `POST /api/issues/:id/comments` (auth required, rate-limited the same as issues via Feature **C**).
+- [ ] Admin can hide a single comment without deleting it (audit-logged via Feature **I**).
+- [ ] Frontend: thread under each issue card in the explore feed and on the map story card.
+- **Dependencies:** none new.
+- **Effort:** ~2 days.
+
+#### G. Real-time updates (SSE)
+**Why:** Pairs naturally with the map — new pins drop in live, upvotes update without refresh.
+- [ ] Add `/api/stream` SSE endpoint on the backend. Emits events: `issue.created`, `issue.updated`, `issue.voted`. (Comment events can fold in later.)
+- [ ] Frontend `EventSource` client, reconnects on drop, falls back to polling if SSE unavailable.
+- [ ] Only for the public feed + map view; admin dashboard can poll.
+- **Dependencies:** none new (SSE is native). Could use `eventsource-polyfill` for older browsers.
+- **Effort:** ~1 day.
+
+#### Refresh-token rotation
+- [ ] Shorten JWT TTL to 1 h, add a refresh endpoint.
+- **Why now:** Drafts (Feature **K**) rely on the user being logged in across hours. With drafts shipped, we can safely shorten JWT without breaking the in-flight draft flow.
+- **Dependencies:** none new.
+- **Effort:** ~½ day.
+
+#### Forgot-password / email verification
+- [ ] Needs an email provider decision (SES? Resend?). Surface this as a sign-off request before picking a vendor.
+- **Dependencies:** chosen provider + a transactional email template.
+- **Effort:** ~½ day (after vendor picked).
+
+#### Search beyond substring
+- [ ] Mongo text index on `title + description`, debounced server-side search. Especially relevant once comments (**H**) and departments (**M**) are searchable.
+- **Dependencies:** none new.
+- **Effort:** ~½ day.
+
+#### Service worker + offline support
+- [ ] Installable offline, queue draft submissions for upload when back online. `manifest.json` is already in place.
+- [ ] Offline drafts (K v2) lands here.
+- **Dependencies:** none new.
+- **Effort:** TBD.
+
+#### Newspaper-style "today's digest" view
+- [ ] Per-department breakdown (**M**), per-locality trending, mark-as-resolved activity (**B**), comment activity (**H**). Demo win.
+- **Dependencies:** **K**, **M**, **B**, **H** shipped.
+- **Effort:** ~½ day.
+
+#### Tests + ESLint config
+- [ ] Currently zero. `CLAUDE.md` says don't add a runner without user sign-off — this is the sign-off moment. Lands last so we don't write tests against code that's about to be re-shaped.
+- **Effort:** ~½ day.
+
+---
+
+## Parked / decisions pending
 
 - [?] **Reputation system** — high-rep users' reports surface faster / skip some checks. Risk: creates an elite tier that suppresses new voices. Revisit when we have 10k+ users.
 - [?] **On-device ML for image classification** — heavy, slow on cheap phones. Skip unless we hit a clear need.
@@ -135,9 +213,11 @@
 
 > One line per change. Newest at the top. Format: `YYYY-MM-DD — what changed and why`.
 
-- 2026-08-18 — Picked up slice #2. Installed `react-leaflet-cluster@2.1.0` + `leaflet.markercluster` (React-18-compatible; 4.x peer-deps React 19). Refactored `MapPage.jsx`: tile toggle (dark/light, localStorage-persisted), pop-in mount animation, locate-me with pulsing accuracy halo, `flyTo` + dashed active-pin ring, 32px image-thumbnail pins with status ring (44px when active), Snap-Map-style story card on click (replaces the basic Popup), `<MarkerClusterGroup>` for clustering, glass control cluster (locate-me + tile toggle), collapsible footer legend (persisted). Wired `onPinOpen` from `MainApp.jsx` so the story card's "Open details" jumps to the existing issue modal. Production build clean, `/demo-map` returns 200. Shipped as commit `7632820` — Phase 3.2.0 Map slice #2.
-- 2026-08-15 — Slice #1 status corrected (was mislabeled "shipped" — actual `MapPage.jsx` is untracked and on Leaflet, not Maplibre; the Maplibre note in this file and the slice-1 memory were wrong). Slice #2 promoted to `[~]` with full scope: locate-me (pulsing accuracy dot), thumbnail-on-hover pins, Snap-Map-style story card, pin clustering via `react-leaflet-cluster` (new dep, user sign-off received), dark/light layer toggle (CartoDB Dark Matter + Voyager), flyTo + pop-in animation + active-pin ring, glass control cluster, collapsible legend. Still parked: backend `$near`, "Report from here", locality search. Feature wishlist captured in `~/.claude/memory/jaagruk-map-features-wishlist.md` so future sessions don't drop it.
-- 2026-08-13 — Phase 3.1.0 ship prep: stripped diagnostic overlay + OSM `<img>` fallback + `OFFLINE_STYLE` + 4s CDN watchdog + `webglcontextlost` listeners + `preserveDrawingBuffer` + `setMapReady` retry hack from `MapPage.jsx` (530 → 318 lines). Added `?debug=1` console-only opt-in. Verification: backend returns 1 issue with valid coords, Vite serves the updated module, but no browser in this env to confirm WebGL canvas paint — user is checking in-browser. Slice #1 ships if map paints; slice #2 (dark style, `$near`, clustering, "report from here") remains parked.
-- 2026-08-12 — Parked map-blank debugging session. Initial deploy went green: dev :3000, backend :5000 connected to Atlas, `/api/issues` returns 200, login works after killing stale Node procs holding 3000/3001. Map component renders controls + pins correctly but WebGL canvas paints for ~1s then disappears. Hypothesized cause: WebGL `preserveDrawingBuffer` missing + Vite HMR leaving stale canvases. Applied fix attempt (`preserveDrawingBuffer: true`, defensive cleanup of stale canvas nodes, forced `map.resize()` post-init, plus a static OSM fallback layer behind Maplibre + diagnostic overlay). Status: unverified by user; flagged "fix later". Session total: ~6 files touched, 530 new lines (MapPage.jsx + FUTURE_PLANS.md), 16 lines added to existing files. Memory: recorded feedback note `debug-by-evidence-not-guess`.
-- 2026-08-12 — Map page slice #1 running end-to-end: dev :3002, backend :5000 connected to Atlas, `/api/issues` returns 200, `/demo-map` + in-dashboard Map tab both render. Header-overlap bug + dark tile style deferred to slice #2.
-- 2026-08-08 — File created. Initial roadmap laid out from the Phase 3+ backlog in `backend/README.md` plus the abuse/trust discussion (duplicate detection, EXIF recency, mark-resolved, rate limits).
+- 2026-08-18 — File cleanup pass: ran Phase 3 ↔ Phase 4 clash audit. **F** (map route) marked shipped — captured under Phase 3.A's slice #1/#2 entries. **D** (AI-generated detection) absorbed into **L** as a secondary signal inside the same vision call — kept as an explanatory note, no standalone work. **C** reframed to operate on draft endpoints (Feature **K**) once K is GA. **A**'s EXIF branch softened to fall back on `Draft.capturedAt` for draft submissions. Reframed leftover slice-2 map items as the new **N. Map view — finishing work**. Added a single end-to-end build order (**K → C → A → I → E → L → M → B → N → H → G → J → refresh-token → forgot-password → search → service worker → digest → tests**) at the top of the Roadmap. Feature K's "hook into A + L" line is now explicit so every draft-submit hit runs the recency + language + AI validation chain before write. Removed redundant "Decision needed" boilerplate already captured in the new memory files.
+- 2026-08-18 — Picked up Map slice #2. Installed `react-leaflet-cluster@2.1.0` + `leaflet.markercluster` (React-18-compatible; 4.x peer-deps React 19). Refactored `MapPage.jsx`: tile toggle (dark/light, localStorage-persisted), pop-in mount animation, locate-me with pulsing accuracy halo, `flyTo` + dashed active-pin ring, 32 px image-thumbnail pins with status ring (44 px when active), Snap-Map-style story card on click, `<MarkerClusterGroup>` for clustering, glass control cluster (locate-me + tile toggle), collapsible footer legend (persisted). Wired `onPinOpen` from `MainApp.jsx` so the story card's "Open details" jumps to the existing issue modal. Production build clean, `/demo-map` returns 200. Shipped as commit `7632820` — Phase 3.2.0 Map slice #2.
+- 2026-08-18 — Friend-sourced roadmap dropped in. Three new Phase 4 items: **K** Quick-capture / draft flow, **L** Smart content validation, **M** Department routing. Captured full context (admin creds `ADMIN/Jaagruk123`, post-pull `cp .env.example .env` shortcut, branch-per-feature workflow, team-meetings-over-text norm) in `jaagruk-team-context.md` and the draft-flow design in `jaagruk-quick-capture-draft-flow.md`.
+- 2026-08-15 — Slice #1 status corrected; slice #2 promoted to `[~]` with full scope. Feature wishlist captured in `~/.claude/memory/jaagruk-map-features-wishlist.md`.
+- 2026-08-13 — Phase 3.1.0 ship prep; slice #1 ships if map paints, slice #2 still parked.
+- 2026-08-12 — Parked map-blank debugging session. Recorded feedback note `debug-by-evidence-not-guess`.
+- 2026-08-12 — Map page slice #1 running end-to-end on dev :3002.
+- 2026-08-08 — File created. Initial Phase 3 + Phase 4 backlog from `backend/README.md`.
