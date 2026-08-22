@@ -70,6 +70,13 @@ const IssueSchema = new Schema(
       nsfw: { type: Boolean, default: false },
     },
 
+    // New-account cooldown (Feature C). Issues submitted by accounts younger
+    // than NEW_ACCOUNT_COOLDOWN_HOURS are flagged here so the admin dashboard
+    // can surface them first. The issue still appears on the public feed
+    // (per the design decision on 2026-08-19) — this is a review queue,
+    // not a hide. Cleared by PATCH /api/admin/issues/:id/approve.
+    pendingModeration: { type: Boolean, default: false, index: true },
+
     // Free-form metadata from the client (category, address, locality,
     // userWhoReported, etc.). Schema.Types.Mixed so we don't have to redeclare
     // the shape every time the frontend adds a field. Note: `status` is NOT
@@ -82,6 +89,8 @@ const IssueSchema = new Schema(
 // Geo index for the future map view (`$near` queries).
 IssueSchema.index({ location: '2dsphere' });
 IssueSchema.index({ createdAt: -1 });
+// Compound index for the admin dashboard's "pending first" sort.
+IssueSchema.index({ pendingModeration: -1, createdAt: -1 });
 
 /**
  * Helper: build a Mongoose location from { lat, lng }.

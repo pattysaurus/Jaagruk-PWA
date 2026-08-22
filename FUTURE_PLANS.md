@@ -206,6 +206,83 @@
 - [?] **On-device ML for image classification** — heavy, slow on cheap phones. Skip unless we hit a clear need.
 - [?] **Forced identity verification** — kills the anonymous promise. Almost certainly no.
 - [?] **Multi-city expansion beyond Delhi** — geo-fence is currently implicit; needs explicit city config before this makes sense.
+- [?] **Mongo Atlas account migration → `jaagruk2027@gmail.com`** — move cluster ownership/access from the current personal Atlas account (`gaurpratham52_db_user`) to a new project-owned Google account. Full runbook below.
+
+### Atlas account migration runbook
+
+**Goal:** Cluster access/ownership moves from the current personal Atlas account to `jaagruk2027@gmail.com` with zero data loss and ≤ a few minutes of backend downtime (acceptable pre-launch).
+
+**Approach:** Live-cluster transfer (cheaper than a full restore, simpler than building a side-by-side replica). The cluster keeps running throughout; we swap who can administer it and which DB user the app uses.
+
+**Pre-migration checklist**
+- [ ] Confirm `jaagruk2027@gmail.com` exists and can receive Atlas invites. Owner of that inbox adds it as a member of a Google Workspace or personal Google account that can log into Atlas.
+- [ ] Confirm no active user sessions we care about — pre-launch, so JWT_SECRET rotation is fine and we can invalidate every existing token.
+- [ ] Snapshot `backend/.env` and `frontend/.env` so we can diff after the swap.
+- [ ] Stop the backend (`Ctrl+C` in its terminal) — no writes in flight during the swap.
+- [ ] Identify the current Atlas project ID and cluster name from the Atlas UI (Project: `jaagruk`, Cluster: whatever it's named — typically `Cluster0`). Note them.
+
+**Step 1 — Invite the new account**
+- In Atlas: `Project Settings → Access → Invite to Project`.
+- Email: `jaagruk2027@gmail.com`. Role: **Project Owner** (full admin rights so they can manage DB users and IP allowlists going forward).
+- New account accepts the invite email and logs in to Atlas.
+
+**Step 2 — Create a new DB user under the new account**
+- `Security → Database Access → Add New Database User`.
+- Username: `jaagruk2027` (matching the new account's email prefix).
+- Auth method: **Password**. Generate a strong password (`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` — store it in a password manager; do NOT commit).
+- Built-in role: **`readWrite` on the `jaagruk` database** (not `atlasAdmin` — the app only needs CRUD on its own DB).
+- Add user.
+- **Keep the old `gaurpratham52_db_user` for now** — we'll remove it last so we can roll back if needed.
+
+**Step 3 — Update IP allowlist (optional but cleaner)**
+- `Security → Network Access → Add IP Address`. Add the new account's current IP / VPN range, OR if backend is hosted, add the backend host's static egress IPs.
+- **Don't remove old IPs yet** — keep them during the cutover so the old DB user still works.
+
+**Step 4 — Build the new connection string**
+- `Deployment → Connect → Drivers`. Pick **Node.js**, version **5.5 or later**.
+- Copy the connection string template and substitute:
+  - `<username>` → `jaagruk2027`
+  - `<password>` → the password generated in Step 2 (URL-encode any special chars; bcrypt-style special chars like `$`/`@`/`#` MUST be percent-encoded)
+  - `<dbname>` → `jaagruk`
+- New `MONGO_URI` looks like: `mongodb+srv://jaagruk2027:<encoded-password>@<cluster>.tph2nok.mongodb.net/jaagruk?appName=jaagruk`
+- **Cluster host will not change** — we're keeping the same physical cluster, just changing who administers it. So no DNS or driver pool changes.
+
+**Step 5 — Smoke-test the new connection string before swapping**
+- From a whitelisted machine: `cd backend && node -e "require('dotenv').config({path: '.env.test'}); ..."` — write the new URI to a temporary `.env.test`, then `node -e "const m=require('mongoose'); m.connect(process.env.MONGO_URI).then(async()=>{const c=m.connection.db; console.log('collections:', (await c.listCollections().toArray()).map(x=>x.name)); await m.disconnect()})"`.
+- Expect: prints `collections: [ 'users', 'issues', 'votes' ]` (or similar — verify against the live cluster's collection list).
+- If it fails with auth error: double-check password percent-encoding. If `querySrv ENOTFOUND`: host is wrong. If `IP not whitelisted`: add the IP you're testing from in Step 3.
+
+**Step 6 — Swap `MONGO_URI` in `backend/.env`**
+- Replace the `MONGO_URI` value with the new connection string from Step 4.
+- Also rotate `JWT_SECRET` while we're here — same env file, generate a fresh 48-byte hex value. This invalidates all existing JWTs, so anyone (only admins in our case) needs to log in again. Pre-launch, this is fine.
+- Restart the backend: `npm run dev`. Tail logs for `[jaagruk]` lines — first Mongo connect should succeed.
+
+**Step 7 — Smoke-test the live app**
+- `curl http://localhost:5000/api/health` → expect `db.state: 1` (connected).
+- `POST /api/auth/login` with the renamed admin (run `scripts/resetAdmin.js` first if you haven't — see task #1). Expect 200 + token.
+- `GET /api/issues` → expect the existing issues to load. If empty, the connection string points to a different cluster — go back to Step 5.
+- `POST /api/issues` (with auth) → expect 201. If 500, check Mongo logs in Atlas for the new DB user's recent activity.
+
+**Step 8 — Revoke old account access (only after Step 7 is green)**
+- `Security → Database Access` → delete `gaurpratham52_db_user`.
+- `Security → Network Access` → remove old IPs (if they were only for the old account's dev machine).
+- `Project Settings → Access` → for `gaurpratham52_db_user`'s Atlas login: demote to no role, or remove from the project.
+- **Rollback window: keep this for 7 days after the migration.** If something breaks in prod-like usage, re-add the old user with the same password and revert `MONGO_URI` in `.env`.
+
+**Risks & mitigations**
+- **Connection string typo / bad percent-encoding** — most common cause of auth failures. Mitigation: Step 5 smoke-test before Step 6.
+- **IP allowlist too tight** — backend in production behind a NAT often has a small set of egress IPs; document them in the runbook before Step 3.
+- **Old account accidentally removed before Step 7 is green** — irreversible. Mitigation: do Step 8 last, with a 7-day window.
+- **`JWT_SECRET` rotation logs everyone out** — fine pre-launch; document if we ever ship to real users.
+- **S3 keys are unrelated** — Atlas migration doesn't touch AWS. Don't touch `.env` AWS lines.
+
+**Files that change**
+- `backend/.env` — `MONGO_URI`, `JWT_SECRET`. Nothing else.
+- `frontend/.env` — unchanged (frontend doesn't talk to Mongo directly).
+- No code changes. No model migrations. No schema changes.
+- Memory `jaagruk-team-context.md` — update the "Admin credentials" section + add a new "Atlas account" section noting the new admin email.
+
+**Effort:** ~30 min of clicks in Atlas UI + ~10 min of `.env` swap + smoke tests. Total ~1 hour if everything goes smoothly, ~2 hours if Step 5 catches a connection-string bug.
 
 ---
 
@@ -213,6 +290,8 @@
 
 > One line per change. Newest at the top. Format: `YYYY-MM-DD — what changed and why`.
 
+- 2026-08-22 — Filled in the Atlas migration runbook (full step-by-step under the parked item): invite new account as Project Owner, create new DB user `jaagruk2027`, smoke-test the new connection string with a `.env.test` before swapping, swap `MONGO_URI` + rotate `JWT_SECRET` in one shot, smoke-test live app, then revoke old account (with a 7-day rollback window). No code changes — `.env` swap only. Cross-session memory added at `jaagruk-atlas-migration.md`.
+- 2026-08-22 — Two admin/infrastructure items parked. (1) Wrote `backend/scripts/resetAdmin.js` to rename the leftover `admin_pratham` Mongo user to `admin` and re-hash `ADMIN_PASSWORD=Jaagruk123` from `.env` — dry-run is safe, `--confirm` applies; run from an IP-whitelisted machine (this one is not). Root cause of the mismatch: `.env` was reverted on 2026-08-20 but the seeded admin in Atlas was never renamed, so login requires the old creds. Memory updated to flag this. (2) New parked item: Mongo Atlas account migration → `jaagruk2027@gmail.com`. Runbook not written yet; plan is invite new account, clone cluster, swap `MONGO_URI`, rotate `JWT_SECRET`, revoke old access.
 - 2026-08-18 — File cleanup pass: ran Phase 3 ↔ Phase 4 clash audit. **F** (map route) marked shipped — captured under Phase 3.A's slice #1/#2 entries. **D** (AI-generated detection) absorbed into **L** as a secondary signal inside the same vision call — kept as an explanatory note, no standalone work. **C** reframed to operate on draft endpoints (Feature **K**) once K is GA. **A**'s EXIF branch softened to fall back on `Draft.capturedAt` for draft submissions. Reframed leftover slice-2 map items as the new **N. Map view — finishing work**. Added a single end-to-end build order (**K → C → A → I → E → L → M → B → N → H → G → J → refresh-token → forgot-password → search → service worker → digest → tests**) at the top of the Roadmap. Feature K's "hook into A + L" line is now explicit so every draft-submit hit runs the recency + language + AI validation chain before write. Removed redundant "Decision needed" boilerplate already captured in the new memory files.
 - 2026-08-18 — Picked up Map slice #2. Installed `react-leaflet-cluster@2.1.0` + `leaflet.markercluster` (React-18-compatible; 4.x peer-deps React 19). Refactored `MapPage.jsx`: tile toggle (dark/light, localStorage-persisted), pop-in mount animation, locate-me with pulsing accuracy halo, `flyTo` + dashed active-pin ring, 32 px image-thumbnail pins with status ring (44 px when active), Snap-Map-style story card on click, `<MarkerClusterGroup>` for clustering, glass control cluster (locate-me + tile toggle), collapsible footer legend (persisted). Wired `onPinOpen` from `MainApp.jsx` so the story card's "Open details" jumps to the existing issue modal. Production build clean, `/demo-map` returns 200. Shipped as commit `7632820` — Phase 3.2.0 Map slice #2.
 - 2026-08-18 — Friend-sourced roadmap dropped in. Three new Phase 4 items: **K** Quick-capture / draft flow, **L** Smart content validation, **M** Department routing. Captured full context (admin creds `ADMIN/Jaagruk123`, post-pull `cp .env.example .env` shortcut, branch-per-feature workflow, team-meetings-over-text norm) in `jaagruk-team-context.md` and the draft-flow design in `jaagruk-quick-capture-draft-flow.md`.
