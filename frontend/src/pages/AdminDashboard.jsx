@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../lib/auth.jsx';
+import { useAdminAuth } from '../lib/adminAuth.jsx';
 import { api } from '../lib/api.js';
 import { confirm } from '../lib/confirm.jsx';
+
+// Every admin request rides the admin token slot so its 401 handler clears
+// the admin session without touching the citizen JWT.
+const ADMIN = { audience: 'admin' };
 
 /**
  * Status taxonomy mirrors the backend enum. Kept here (not imported) so the
@@ -65,8 +69,8 @@ function normalizeIssue(raw) {
  * All destructive actions (delete, ban) are confirmed via the global
  * `confirm()` modal mounted in App.jsx.
  */
-export function AdminDashboard() {
-  const { user, logout } = useAuth();
+export default function AdminDashboard() {
+  const { admin, logoutAdmin } = useAdminAuth();
   const navigate = useNavigate();
 
   const [tab, setTab] = useState('issues');
@@ -91,7 +95,7 @@ export function AdminDashboard() {
     setIssuesLoading(true);
     setIssuesError(null);
     try {
-      const data = await api.get('/admin/issues');
+      const data = await api.get('/admin/issues', ADMIN);
       setIssues(data.map(normalizeIssue));
     } catch (err) {
       setIssuesError(err.message);
@@ -105,7 +109,7 @@ export function AdminDashboard() {
     setUsersLoading(true);
     setUsersError(null);
     try {
-      const data = await api.get('/admin/users');
+      const data = await api.get('/admin/users', ADMIN);
       setUsers(data);
     } catch (err) {
       setUsersError(err.message);
@@ -126,7 +130,7 @@ export function AdminDashboard() {
       curr.map((i) => (i.id === issueId ? { ...i, status: newStatus } : i))
     );
     try {
-      const updated = await api.patch(`/admin/issues/${issueId}/status`, { status: newStatus });
+      const updated = await api.patch(`/admin/issues/${issueId}/status`, { status: newStatus }, ADMIN);
       setIssues((curr) =>
         curr.map((i) => (i.id === issueId ? { ...i, ...normalizeIssue(updated) } : i))
       );
@@ -154,7 +158,7 @@ export function AdminDashboard() {
     try {
       const updated = await api.patch(`/admin/issues/${issueId}/flags`, {
         aiGenerated: !currentValue,
-      });
+      }, ADMIN);
       setIssues((curr) =>
         curr.map((i) => (i.id === issueId ? { ...i, ...normalizeIssue(updated) } : i))
       );
@@ -186,7 +190,7 @@ export function AdminDashboard() {
 
     setPendingIssueIds((prev) => new Set(prev).add(issue.id));
     try {
-      await api.del(`/admin/issues/${issue.id}`);
+      await api.del(`/admin/issues/${issue.id}`, ADMIN);
       setIssues((curr) => curr.filter((i) => i.id !== issue.id));
       setBanner({ tone: 'success', text: 'Issue deleted.' });
     } catch (err) {
@@ -223,7 +227,7 @@ export function AdminDashboard() {
       const updated = await api.patch(`/admin/users/${targetUser.id}/ban`, {
         banned: !isCurrentlyBanned,
         reason: res.reason || undefined,
-      });
+      }, ADMIN);
       setUsers((curr) =>
         curr.map((u) => (u.id === targetUser.id ? { ...u, ...updated } : u))
       );
@@ -244,7 +248,7 @@ export function AdminDashboard() {
   };
 
   const handleLogout = () => {
-    logout();
+    logoutAdmin();
     navigate('/admin');
   };
 
@@ -312,7 +316,7 @@ export function AdminDashboard() {
             JAAGRUK Admin 🔥
           </div>
           <div style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px' }}>
-            Signed in as <strong>{user?.username}</strong> (role: admin)
+            Signed in as <strong>{admin?.username}</strong> (role: admin)
           </div>
         </div>
         <button

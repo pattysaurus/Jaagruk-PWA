@@ -1,24 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { useAuth } from '../lib/auth.jsx';
+import { useAdminAuth } from '../lib/adminAuth.jsx';
 
 /**
- * Hidden admin login page. Same API as citizen sign-in, but if the returned
- * user isn't an admin we kick them out with a clear message. Visually
- * distinct accent so a citizen who lands here by accident knows it's not
- * the public sign-in.
+ * Hidden admin login page. Uses a dedicated admin auth context (separate
+ * token slot) so a successful admin sign-in never overwrites the active
+ * citizen session, and vice-versa. If the returned user isn't an admin
+ * we kick them out with a clear message.
  */
 export function AdminLoginPage() {
   const [form, setForm] = useState({ username: '', password: '' });
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
-  const { login, logout, user, isAdmin } = useAuth();
+  const { admin, loading, isAdmin, loginAsAdmin, logoutAdmin } = useAdminAuth();
   const navigate = useNavigate();
 
   // If somehow already logged in as admin, go straight to the dashboard.
-  if (user && isAdmin) {
-    navigate('/admin/dashboard', { replace: true });
-  }
+  // We wait for `loading` to clear so we don't redirect during rehydration.
+  useEffect(() => {
+    if (!loading && admin && isAdmin) {
+      navigate('/admin/dashboard', { replace: true });
+    }
+  }, [admin, isAdmin, loading, navigate]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -26,16 +29,13 @@ export function AdminLoginPage() {
     setSubmitting(true);
 
     try {
-      const loggedIn = await login(form.username, form.password);
-      if (loggedIn.role !== 'admin') {
-        // Reject non-admin logins through this page. Force sign-out so we
-        // don't leave a citizen session dangling.
-        logout();
-        setError('Access denied. This portal is for admins only.');
-        return;
-      }
+      await loginAsAdmin(form.username, form.password);
       navigate('/admin/dashboard', { replace: true });
     } catch (err) {
+      // Make sure no admin token leaked in if the server somehow returned
+      // a non-admin user — the context rejects those pre-storage, but we
+      // also clear any stale slot just in case.
+      logoutAdmin();
       setError(err.message || 'Login failed');
     } finally {
       setSubmitting(false);
@@ -161,3 +161,5 @@ export function AdminLoginPage() {
     </div>
   );
 }
+
+export default AdminLoginPage;
