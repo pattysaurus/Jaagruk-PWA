@@ -1,8 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { api } from './lib/api.js';
 import { useAuth } from './lib/auth.jsx';
 import MapPage from './pages/MapPage.jsx';
+import CaptureCamera from './components/CaptureCamera.jsx';
+import { getDraftsCount } from './lib/draftStore.js';
+import DraftFinishDialog from './components/DraftFinishDialog.jsx';
 
 /**
  * Map a backend Issue document to the shape the existing JSX expects.
@@ -30,6 +33,11 @@ function normalizeIssue(raw) {
     status: raw.status || extra.status || 'Pending Verification',
     timestamp: raw.createdAt ? new Date(raw.createdAt).getTime() : Date.now(),
     image: raw.image || null,
+    photos: raw.photos || [],
+    latitude: raw.latitude || 0,
+    longitude: raw.longitude || 0,
+    accuracy: raw.accuracy || 0,
+    createdAt: raw.createdAt || 0,
   };
 }
 
@@ -164,8 +172,6 @@ const MainApp = () => {
   const [expandedNewsIndex, setExpandedNewsIndex] = useState(null);
 
   const [issues, setIssues] = useState([]);
-  const [issuesLoading, setIssuesLoading] = useState(true);
-  const [issuesError, setIssuesError] = useState(null);
   // Tracks issues whose upvote request is in flight, so the button shows a
   // pending state and the user can't double-tap before the server replies.
   const [upvotingIds, setUpvotingIds] = useState(new Set());
@@ -182,8 +188,58 @@ const MainApp = () => {
     coordinatesLocked: false
   });
 
-  const [showInfoBanner, setShowInfoBanner] = useState(true);
   const [selectedFactIndex, setSelectedFactIndex] = useState(0);
+
+  // ========== CAMERA / DRAFT / MAP STATE ==========
+  // Camera modal is opened from the floating action button (FAB) at the
+  // bottom-right. After a capture the user can publish straight away (which
+  // jumps us to the Report tab with the photo + GPS pre-filled) or save
+  // the captured photos + coordinates as an offline draft via draftStore.
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+  const [draftsCount, setDraftsCount] = useState(0);
+  const [activeDraft, setActiveDraft] = useState(null);
+
+  const location = useLocation();
+
+  const refreshDraftsCount = useCallback(async () => {
+    try {
+      const count = await getDraftsCount();
+      setDraftsCount(count);
+    } catch {
+      // IndexedDB may not be available in private mode — show 0 instead of crashing.
+      setDraftsCount(0);
+    }
+  }, []);
+
+  // Subscribe to the 'jaagruk:drafts-changed' event so the badge stays in
+  // sync with drafts saved from anywhere in the app (camera modal, drafts
+  // page, etc.) without prop-drilling.
+  useEffect(() => {
+    refreshDraftsCount();
+    const onChange = () => refreshDraftsCount();
+    window.addEventListener('jaagruk:drafts-changed', onChange);
+    return () => window.removeEventListener('jaagruk:drafts-changed', onChange);
+  }, [refreshDraftsCount]);
+
+  // Honour a "complete this draft" handoff that DraftsPage pushes through
+  // router state. We open the DraftFinishDialog so the user can fill in
+  // category / locality / address / description on top of the captured
+  // photos + GPS.
+  useEffect(() => {
+    if (location.state?.captureDraft) {
+      setActiveDraft(location.state.captureDraft);
+      // Clear the location state so a refresh doesn't re-open it.
+      window.history.replaceState({}, '');
+    }
+  }, [location.state]);
+
+  // Auto-dismiss the toast after a few seconds.
+  useEffect(() => {
+    if (!toast) return undefined;
+    const id = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(id);
+  }, [toast]);
 
   // ========== PERSIST DASHBOARD STATE TO LOCALSTORAGE ==========
   useEffect(() => { localStorage.setItem('activePage', activePage); }, [activePage]);
@@ -194,16 +250,12 @@ const MainApp = () => {
     let cancelled = false;
     (async () => {
       try {
-        setIssuesLoading(true);
-        setIssuesError(null);
         const data = await api.get('/issues');
         if (!cancelled) {
           setIssues(data.map(normalizeIssue).filter(Boolean));
         }
       } catch (err) {
-        if (!cancelled) setIssuesError(err.message);
-      } finally {
-        if (!cancelled) setIssuesLoading(false);
+        if (!cancelled) console.warn('Failed to load issues:', err.message);
       }
     })();
     return () => { cancelled = true; };
@@ -349,6 +401,29 @@ const MainApp = () => {
     } else {
       setReportData({ ...reportData, coordinates: { lat: 28.6139, lng: 77.2090 }, coordinatesLocked: true });
     }
+  };
+
+  // ========== CAMERA HANDOFF ==========
+  // CaptureCamera calls this when the user picks "Report Issue Now".
+  // It hands us the captured photos + GPS; we drop the user into the
+  // multi-step report form at step 2 (image already on file) so they
+  // can fill in category / description / locality / address.
+  const handleCameraReport = (capture) => {
+    const firstPhoto = capture?.photos?.[0];
+    setReportData((prev) => ({
+      ...prev,
+      image: null,
+      imagePreview: firstPhoto || null,
+      coordinates: capture
+        ? { lat: capture.latitude, lng: capture.longitude }
+        : prev.coordinates,
+      coordinatesLocked: Boolean(capture),
+    }));
+    setReportStep(firstPhoto ? 2 : 1);
+    setActiveTab('report');
+    setActivePage('home');
+    setCameraOpen(false);
+    setToast('Photo + GPS attached. Finish the report below.');
   };
 
   // ========== PUBLISH REPORT ==========
@@ -813,6 +888,64 @@ const MainApp = () => {
               </button>
             ))}
             <button
+              onClick={() => navigate('/admin')}
+              title="Admin portal"
+              style={{
+                padding: '9px 14px',
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(245, 158, 11, 0.35)',
+                borderRadius: '8px',
+                color: '#f59e0b',
+                fontSize: '13px',
+                cursor: 'pointer',
+                fontWeight: '600',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              🛡️ Admin
+            </button>
+            <button
+              onClick={() => navigate('/drafts')}
+              title="My Drafts"
+              style={{
+                position: 'relative',
+                padding: '9px 14px',
+                background: 'rgba(245,158,11,0.12)',
+                border: '1px solid rgba(245,158,11,0.3)',
+                borderRadius: '8px',
+                color: '#f59e0b',
+                fontSize: '13px',
+                cursor: 'pointer',
+                fontWeight: '500',
+              }}
+            >
+              📂 Drafts
+              {draftsCount > 0 && (
+                <span
+                  aria-label={`${draftsCount} drafts pending`}
+                  style={{
+                    position: 'absolute',
+                    top: '-6px',
+                    right: '-6px',
+                    minWidth: 20,
+                    height: 20,
+                    padding: '0 6px',
+                    borderRadius: 999,
+                    background: '#f43f5e',
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: '0 0 0 2px #0b0f19',
+                  }}
+                >
+                  {draftsCount}
+                </span>
+              )}
+            </button>
+            <button
               onClick={handleSignOut}
               title={`Sign out ${user.username}`}
               style={{
@@ -873,6 +1006,7 @@ const MainApp = () => {
                 }}>
                   {[
                     { id: 'explore', label: '🔍 Explore Grievances' },
+                    { id: 'map', label: '🗺️ Live Map' },
                     { id: 'report', label: '✍️ File Report' }
                   ].map(tab => (
                     <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
@@ -1051,6 +1185,16 @@ const MainApp = () => {
                         <div>No issues found matching your filters</div>
                       </div>
                     )}
+                  </div>
+                )}
+
+                {/* ===== MAP TAB ===== */}
+                {activeTab === 'map' && (
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: '#f43f5e', marginBottom: '14px' }}>
+                      🗺️ Live Delhi Map · {issues.length} reports pinned
+                    </div>
+                    <MapView issues={issues} />
                   </div>
                 )}
 
@@ -1732,6 +1876,93 @@ const MainApp = () => {
             </div>
           </div>
         </div>
+        {/* ===== FLOATING ACTION BUTTON (Snap Issue) ===== */}
+        <button
+          onClick={() => setCameraOpen(true)}
+          title="Snap Issue"
+          aria-label="Snap Issue"
+          style={{
+            position: 'fixed',
+            bottom: '24px',
+            right: '24px',
+            zIndex: 1000,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '14px 20px',
+            background: 'linear-gradient(135deg, #f43f5e 0%, #fb7185 100%)',
+            color: '#fff',
+            border: 'none',
+            borderRadius: '999px',
+            fontSize: '14px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            boxShadow: '0 8px 30px rgba(244,63,94,0.45)',
+            transition: 'transform 0.15s ease, box-shadow 0.2s ease',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.transform = 'translateY(-2px) scale(1.03)';
+            e.currentTarget.style.boxShadow = '0 12px 36px rgba(244,63,94,0.55)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.transform = 'translateY(0) scale(1)';
+            e.currentTarget.style.boxShadow = '0 8px 30px rgba(244,63,94,0.45)';
+          }}
+        >
+          📸 Snap Issue
+        </button>
+
+        {/* ===== CAMERA MODAL ===== */}
+        {cameraOpen && (
+          <CaptureCamera
+            onClose={() => setCameraOpen(false)}
+            onReport={handleCameraReport}
+            onToast={(message) => setToast(message)}
+          />
+        )}
+
+        {/* ===== DRAFT FINISH DIALOG ===== */}
+        {activeDraft && (
+          <DraftFinishDialog
+            draft={activeDraft}
+            onClose={() => setActiveDraft(null)}
+            onSubmitted={async () => {
+              setActiveDraft(null);
+              try {
+                const data = await api.get('/issues');
+                setIssues(data.map(normalizeIssue).filter(Boolean));
+              } catch { /* ignore */ }
+              setToast('Report published from draft.');
+            }}
+            onExpired={() => {
+              setActiveDraft(null);
+              setToast('That draft expired. Capture again to file a fresh report.');
+            }}
+          />
+        )}
+
+        {/* ===== TOAST ===== */}
+        {toast && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              bottom: '90px',
+              right: '24px',
+              zIndex: 1100,
+              maxWidth: '320px',
+              padding: '12px 16px',
+              background: 'rgba(17, 24, 39, 0.95)',
+              border: '1px solid rgba(244, 63, 94, 0.45)',
+              borderRadius: '10px',
+              color: '#f8fafc',
+              fontSize: '13px',
+              boxShadow: '0 8px 24px rgba(0,0,0,0.4)',
+              backdropFilter: 'blur(8px)',
+            }}
+          >
+            {toast}
+          </div>
         )}
       </div>
     );

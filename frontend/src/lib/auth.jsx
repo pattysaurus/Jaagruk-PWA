@@ -4,12 +4,9 @@ import { api, TOKEN_STORAGE_KEY } from './api.js';
 const AuthContext = createContext(null);
 
 /**
- * Auth state lives in one place. Components consume it via `useAuth()` which
- * returns `{ user, loading, isAdmin, login, signup, logout, refresh }`.
- *
- * `loading` is true on initial mount while we rehydrate the session from the
- * stored JWT. Components that need to gate on auth should wait for `loading`
- * to become false before redirecting.
+ * Citizen auth state. Admin sessions live in a separate context
+ * (`AdminAuthProvider` / `useAdminAuth`) with its own token slot so the
+ * two never overwrite each other.
  */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -35,7 +32,7 @@ export function AuthProvider({ children }) {
     })();
   }, []);
 
-  // Listen for token-expiry events from the api client.
+  // Citizen-only auth expiry.
   useEffect(() => {
     const handler = () => setUser(null);
     window.addEventListener('jaagruk:auth-expired', handler);
@@ -60,7 +57,7 @@ export function AuthProvider({ children }) {
   }, [handleAuthResponse]);
 
   const logout = useCallback(() => {
-    signOut();
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
     setUser(null);
   }, []);
 
@@ -90,11 +87,4 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used inside <AuthProvider>');
   return ctx;
-}
-
-/**
- * Sign-out without React access. Called by the api client on 401.
- */
-export function signOut() {
-  localStorage.removeItem(TOKEN_STORAGE_KEY);
 }

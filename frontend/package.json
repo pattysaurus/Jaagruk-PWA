@@ -11,8 +11,11 @@
     "lint": "eslint src --ext js,jsx"
   },
   "dependencies": {
+    "@maptiler/sdk": "^4.1.0",
+    "idb": "^8.0.3",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
+    "maplibre-gl": "^6.5.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-leaflet": "^4.2.1",
