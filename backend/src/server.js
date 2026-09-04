@@ -9,6 +9,8 @@ import healthRouter from './routes/health.js';
 import issuesRouter from './routes/issues.js';
 import authRouter from './routes/auth.js';
 import adminRouter from './routes/admin.js';
+import draftsRouter from './routes/drafts.js';
+import auditRouter from './routes/audit.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { log, error as logError } from './utils/logger.js';
 
@@ -58,7 +60,9 @@ app.get('/', (_req, res) => {
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/issues', issuesRouter);
+app.use('/api/drafts', draftsRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/admin/audit', auditRouter);
 
 // 404 for unknown /api/* paths
 app.use((req, res, next) => {

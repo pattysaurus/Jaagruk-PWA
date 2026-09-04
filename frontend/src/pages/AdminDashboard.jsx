@@ -48,6 +48,7 @@ function normalizeIssue(raw) {
     title: raw.title,
     description: raw.description,
     image: raw.image,
+    department: raw.department || 'MCD',
     category: raw.extra?.category || 'Other',
     locality: raw.extra?.locality || 'Unknown',
     address: raw.extra?.address || '',
@@ -84,6 +85,7 @@ export default function AdminDashboard() {
 
   const [issueSearch, setIssueSearch] = useState('');
   const [issueStatusFilter, setIssueStatusFilter] = useState('All');
+  const [issueDepartmentFilter, setIssueDepartmentFilter] = useState('All');
   const [userSearch, setUserSearch] = useState('');
 
   const [pendingIssueIds, setPendingIssueIds] = useState(() => new Set());
@@ -257,6 +259,7 @@ export default function AdminDashboard() {
     const term = issueSearch.trim().toLowerCase();
     return issues.filter((i) => {
       if (issueStatusFilter !== 'All' && i.status !== issueStatusFilter) return false;
+      if (issueDepartmentFilter !== 'All' && i.department !== issueDepartmentFilter) return false;
       if (!term) return true;
       return (
         i.title.toLowerCase().includes(term) ||
@@ -266,7 +269,7 @@ export default function AdminDashboard() {
         i.userWhoReported.toLowerCase().includes(term)
       );
     });
-  }, [issues, issueSearch, issueStatusFilter]);
+  }, [issues, issueSearch, issueStatusFilter, issueDepartmentFilter]);
 
   const filteredUsers = useMemo(() => {
     const term = userSearch.trim().toLowerCase();
@@ -418,6 +421,19 @@ export default function AdminDashboard() {
                 {STATUSES.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
+              </select>
+              <select
+                value={issueDepartmentFilter}
+                onChange={(e) => setIssueDepartmentFilter(e.target.value)}
+                style={{ ...inputStyle, flex: '0 0 220px', cursor: 'pointer' }}
+              >
+                <option value="All">All departments</option>
+                <option value="MCD">MCD</option>
+                <option value="PWD">PWD</option>
+                <option value="NDMC">NDMC</option>
+                <option value="Delhi Jal Board">Delhi Jal Board</option>
+                <option value="BSES Rajdhani">BSES Rajdhani</option>
+                <option value="Tata Power DDL">Tata Power DDL</option>
               </select>
             </div>
 

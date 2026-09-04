@@ -69,6 +69,7 @@ const IssueSchema = new Schema(
       aiGenerated: { type: Boolean, default: false },
       nsfw: { type: Boolean, default: false },
     },
+    imageHash: { type: String, index: true }, // Perceptual hash for duplicate detection (Feature A)
 
     // New-account cooldown (Feature C). Issues submitted by accounts younger
     // than NEW_ACCOUNT_COOLDOWN_HOURS are flagged here so the admin dashboard
@@ -76,6 +77,7 @@ const IssueSchema = new Schema(
     // (per the design decision on 2026-08-19) — this is a review queue,
     // not a hide. Cleared by PATCH /api/admin/issues/:id/approve.
     pendingModeration: { type: Boolean, default: false, index: true },
+    department: { type: String, index: true }, // Responsible authority (Feature M)
 
     // Free-form metadata from the client (category, address, locality,
     // userWhoReported, etc.). Schema.Types.Mixed so we don't have to redeclare

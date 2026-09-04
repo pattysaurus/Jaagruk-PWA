@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, DeleteObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -41,15 +41,17 @@ function ensureConfigured() {
  * @param {Buffer} buffer
  * @param {string} contentType  e.g. "image/jpeg"
  * @param {string} [originalName]  used only to derive extension
+ * @param {string} [folder='issues']  the S3 folder to upload into
  * @returns {{ key: string, url: string }}
  */
-export async function uploadImage(buffer, contentType, originalName) {
+export async function uploadImage(buffer, contentType, originalName, folder = 'issues') {
   ensureConfigured();
   if (!Buffer.isBuffer(buffer)) {
     throw new TypeError('uploadImage expects a Buffer');
   }
   const ext = inferExt(contentType, originalName);
-  const key = `issues/${randomUUID()}${ext}`;
+  const key = `${folder}/${randomUUID()}${ext}`;
+
 
   await client().send(
     new PutObjectCommand({
@@ -70,6 +72,23 @@ export async function deleteImage(key) {
   ensureConfigured();
   await client().send(
     new DeleteObjectCommand({ Bucket: bucket, Key: key })
+  );
+}
+
+/**
+ * Copy an image from one key to another within the same bucket.
+ * @param {string} sourceKey
+ * @param {string} destKey
+ */
+export async function copyImage(sourceKey, destKey) {
+  if (!sourceKey || !destKey) return;
+  ensureConfigured();
+  await client().send(
+    new CopyObjectCommand({
+      Bucket: bucket,
+      CopySource: `${bucket}/${sourceKey}`,
+      Key: destKey,
+    })
   );
 }
 

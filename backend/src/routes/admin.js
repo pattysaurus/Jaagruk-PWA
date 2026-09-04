@@ -4,6 +4,7 @@ import { User } from '../models/User.js';
 import { deleteImage } from '../services/storageService.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { log } from '../utils/logger.js';
+import { recordAudit } from '../utils/audit.js';
 
 const router = Router();
 
@@ -40,9 +41,11 @@ function toApi(issue) {
 
 // GET /api/admin/issues — list everything. Admin needs the full picture
 // including flagged content and posts by banned authors.
-router.get('/issues', async (_req, res, next) => {
+router.get('/issues', async (req, res, next) => {
   try {
-    const issues = await Issue.find({}).sort({ createdAt: -1 }).lean();
+    const { department } = req.query;
+    const query = department ? { department } : {};
+    const issues = await Issue.find(query).sort({ createdAt: -1 }).lean();
     const shaped = issues.map((doc) => {
       const [lng, lat] = doc.location?.coordinates ?? [];
       const { status: _extraStatus, ...extraRest } = doc.extra || {};
@@ -86,6 +89,15 @@ router.patch('/issues/:id/status', async (req, res, next) => {
     if (!issue) {
       return res.status(404).json({ code: 'not_found', message: 'Issue not found' });
     }
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'status_change',
+      targetType: 'Issue',
+      targetId: issue._id,
+      meta: { newStatus: status },
+    });
+
     log('admin', req.user.username, 'set status', status, 'on issue', issue._id.toString());
     res.json(toApi(issue));
   } catch (err) {
@@ -105,6 +117,13 @@ router.delete('/issues/:id', async (req, res, next) => {
 
     const imageKey = issue.imageKey;
     await Issue.deleteOne({ _id: issue._id });
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'delete_issue',
+      targetType: 'Issue',
+      targetId: issue._id,
+    });
 
     if (imageKey) {
       try {
@@ -148,6 +167,15 @@ router.patch('/issues/:id/flags', async (req, res, next) => {
     if (!issue) {
       return res.status(404).json({ code: 'not_found', message: 'Issue not found' });
     }
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'toggle_ai_flag',
+      targetType: 'Issue',
+      targetId: issue._id,
+      meta: { aiGenerated },
+    });
+
     log('admin', req.user.username, 'set aiGenerated=', aiGenerated, 'on issue', issue._id.toString());
     res.json(toApi(issue));
   } catch (err) {
@@ -254,6 +282,14 @@ router.patch('/users/:id/ban', async (req, res, next) => {
       target.bannedReason = null;
     }
     await target.save();
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: banned ? 'user_ban' : 'user_unban',
+      targetType: 'User',
+      targetId: target._id,
+      meta: { reason: target.bannedReason },
+    });
 
     log(
       'admin',

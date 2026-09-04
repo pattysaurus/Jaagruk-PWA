@@ -33,19 +33,41 @@ const STATUS_COLOR = {
   'Resolved': '#10b981',
 };
 
-// Two tile styles; persisted in localStorage so a returning user keeps
-// their preference. CartoDB has the best free dark theme and a clean
-// light alternative — both attribution-only, no key.
+// Geographic bounds: Delhi NCR. maxBounds on the MapContainer keeps
+// panning inside the NCR — outside is not meaningful for this app (every
+// issue comes from this area). The rectangle covers Delhi, Noida, Greater
+// Noida, Ghaziabad, Gurugram, Faridabad and the surrounding district
+// areas with a small buffer so edge pins aren't clipped.
+const DELHI_NCR_BOUNDS = [
+  [27.8, 76.8], // south-west [lat, lng]
+  [29.2, 78.0], // north-east [lat, lng]
+];
+
+// Lowest zoom level that still keeps the full Delhi NCR visible at
+// typical dashboard widths (~600-900 px). At z=9 the NCR's ~1.2° of
+// longitude fits the viewport with margin; lower zooms would either
+// show the world or, with maxBounds set, snap to a corner. Street-level
+// zoom (z=19) is still available for "tap a pin to see it up close".
+const NCR_MIN_ZOOM = 9;
+
+// Tile source: public OpenStreetMap, no API key. Both "dark" and "light"
+// modes point at the same URL — a true dark variant would require a
+// key-bearing provider (Stadia / Mapbox / CartoDB-with-key), so the
+// toggle still flips its icon and persists state, but the visual is
+// identical between modes. The control is preserved for the day a dark
+// source is wired up. Per OSM's tile usage policy, this is fine for
+// low-traffic development/testing; swap to a self-hosted or commercial
+// provider before going to production at scale.
 const TILE_LAYERS = {
   dark: {
-    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   },
   light: {
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
     attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
   },
 };
 
@@ -203,22 +225,46 @@ const MOCK_PINS = [
 // Inner map helpers (must run inside <MapContainer>)
 // ---------------------------------------------------------------------------
 
-// Pan/zoom to fit the cluster of pins once they arrive. Leaflet has no
-// declarative fitBounds, so we wire it through a small inner component.
+// Pan/zoom to frame the pins (or the full NCR if there are no pins) on
+// first load. Leaflet has no declarative fitBounds, so we wire it through
+// a small inner component. The result is clamped to DELHI_NCR_BOUNDS so
+// we never zoom into a single issue at street level on initial mount —
+// tapping a pin is what triggers the close-up, not loading the page.
 function FitToPins({ pins, defaultCenter, onReady }) {
   const map = useMap();
   useEffect(() => {
-    if (!pins || pins.length === 0) return;
-    if (pins.length === 1) {
-      map.setView([pins[0].lat, pins[0].lng], 13, { animate: true });
-      if (onReady) onReady([pins[0].lat, pins[0].lng]);
+    if (!pins || pins.length === 0) {
+      // No issues yet — frame the whole NCR so the user sees the region
+      // they're reporting on, even before the API returns.
+      map.fitBounds(DELHI_NCR_BOUNDS, { padding: [20, 20] });
+      if (onReady) onReady(defaultCenter);
       return;
     }
+    // With pins available, fit to the intersection of the pin cluster
+    // and the NCR bounds. If a pin is outside the NCR (legacy data
+    // outside the area), it gets clamped to the boundary by maxBounds
+    // on the MapContainer, so the visible frame is the NCR.
     const lats = pins.map((p) => p.lat);
     const lngs = pins.map((p) => p.lng);
-    const southWest = [Math.min(...lats), Math.min(...lngs)];
-    const northEast = [Math.max(...lats), Math.max(...lngs)];
-    map.fitBounds([southWest, northEast], { padding: [40, 40], maxZoom: 13 });
+    const pinSW = [Math.min(...lats), Math.min(...lngs)];
+    const pinNE = [Math.max(...lats), Math.max(...lngs)];
+    // Clamp the pin-fit rectangle to the NCR rectangle so a stray
+    // out-of-bounds pin can't drag the view out of the NCR.
+    const southWest = [
+      Math.max(pinSW[0], DELHI_NCR_BOUNDS[0][0]),
+      Math.max(pinSW[1], DELHI_NCR_BOUNDS[0][1]),
+    ];
+    const northEast = [
+      Math.min(pinNE[0], DELHI_NCR_BOUNDS[1][0]),
+      Math.min(pinNE[1], DELHI_NCR_BOUNDS[1][1]),
+    ];
+    // If clamping collapsed the rectangle (all pins are outside the
+    // NCR, or only one pin and it's outside), fall back to the NCR.
+    if (southWest[0] >= northEast[0] || southWest[1] >= northEast[1]) {
+      map.fitBounds(DELHI_NCR_BOUNDS, { padding: [20, 20] });
+    } else {
+      map.fitBounds([southWest, northEast], { padding: [40, 40], maxZoom: 13 });
+    }
     if (onReady) {
       const center = map.getCenter();
       onReady([center.lat, center.lng]);
@@ -462,7 +508,15 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
 
       <MapContainer
         center={defaultCenter}
-        zoom={11}
+        zoom={10}
+        minZoom={NCR_MIN_ZOOM}
+        maxBounds={DELHI_NCR_BOUNDS}
+        maxBoundsViscosity={1.0}
+        // worldCopyJump=false + the bounds clamp means dragging past the
+        // world wrap will stop at the edge of the NCR rather than
+        // teleporting the user to the antipode or showing a second copy
+        // of the tiles.
+        worldCopyJump={false}
         scrollWheelZoom
         whenReady={(e) => { mapRef.current = e.target; }}
         style={{ width: '100%', height: '100%', background: '#0b0f19' }}
@@ -471,8 +525,9 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
           key={tileMode}
           url={tile.url}
           attribution={tile.attribution}
-          subdomains="abcd"
+          subdomains="abc"
           maxZoom={19}
+          noWrap
         />
 
         <MarkerClusterGroup chunkedLoading>

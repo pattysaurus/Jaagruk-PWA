@@ -5,7 +5,9 @@ import { uploadImage, deleteImage } from '../services/storageService.js';
 import { upload } from '../middleware/upload.js';
 import { validateIssue } from '../middleware/validateIssue.js';
 import { requireAuth } from '../middleware/auth.js';
+import { legacyIssueLimiter } from '../middleware/rateLimit.js';
 import { log } from '../utils/logger.js';
+import { getResponsibleDepartment } from '../config/departments.js';
 
 const router = Router();
 
@@ -38,6 +40,7 @@ function toApi(issue) {
 router.post(
   '/',
   requireAuth,
+  legacyIssueLimiter,
   upload.single('image'),
   validateIssue,
   async (req, res, next) => {
@@ -50,9 +53,14 @@ router.post(
       uploadedKey = key;
       const location = Issue.buildLocation(lat, lng);
 
+      // Check for new account cooldown (Feature C)
+      const COOLDOWN_HOURS = 24;
+      const isNewAccount = (Date.now() - new Date(req.user.createdAt).getTime()) < COOLDOWN_HOURS * 60 * 60 * 1000;
+
       // userWhoReported is set server-side from the authenticated user — the
       // client can't pass it. Status is set on the schema to its default
       // ('Pending Verification') and only admins can change it.
+      const department = getResponsibleDepartment(extra?.category, extra?.locality);
       const issue = await Issue.create({
         title,
         description,
@@ -60,6 +68,8 @@ router.post(
         imageKey: key,
         location,
         userId: req.user._id,
+        pendingModeration: isNewAccount,
+        department,
         extra: {
           ...extra,
           userWhoReported: req.user.username,

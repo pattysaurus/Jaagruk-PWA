@@ -87,6 +87,28 @@ The landing page links to `/auth` for sign-up / sign-in, and `/admin` for the ad
 
 ---
 
+## 2.1 Daily boot (the Docker path) — RECOMMENDED
+
+If you have Docker Desktop installed, this is the fastest way to launch everything without needing multiple terminals.
+
+```bash
+# From the repo root
+docker-compose up -d
+```
+
+**To rebuild after code changes:**
+```bash
+docker-compose up --build -d
+```
+
+**Check it's running:**
+- Browser → **http://localhost:3000**
+- Docker Desktop $\rightarrow$ Look for `jaagruk-frontend` and `jaagruk-backend` (Green ticks).
+
+---
+
+---
+
 ## 3. Shutdown (so ports aren't stuck tomorrow)
 
 In each terminal: `Ctrl+C`.
@@ -96,6 +118,24 @@ If you closed a terminal without stopping the process, the port stays held. See 
 ---
 
 ## 4. Troubleshooting
+
+### D1. Docker — "Failed to fetch" / Backend not responding
+Cause: The backend container has crashed.
+Fix:
+1. Check logs: `docker-compose logs --tail=50 backend`
+2. Common cause: `bcrypt` binary mismatch.
+   - **Fix:** Ensure `backend/.dockerignore` exists (contains `node_modules`) and you are using `bcryptjs` instead of `bcrypt` in `package.json`.
+   - **Apply fix:** `docker-compose up --build -d`
+
+### D2. Docker — "Unknown command: run dev"
+Cause: Typo in `Dockerfile` CMD array.
+Fix: Ensure `CMD ["npm", "run", "dev"]` is used (with commas and quotes for each word).
+
+### D3. Docker — Port already in use
+Cause: A non-Docker process is holding port 3000 or 5000.
+Fix: Use the PowerShell/Bash kill commands listed in **A2** and **A3**.
+
+---
 
 ### A1. Backend won't start — "Mongo connection error" / hangs on mongo connect
 
@@ -229,14 +269,23 @@ cd "C:/PRATHAM/College/MINOR PROJECT/code/Jaagruk"
 cd backend && cp .env.example .env && npm install && cd ..
 cd frontend && cp .env.example .env && npm install && cd ..
 
-# ── Daily boot ───────────────────────────────────────────────
+# ── Daily boot (Normal/Manual) ───────────────────────────────
 # Terminal A
 cd "C:/PRATHAM/College/MINOR PROJECT/code/Jaagruk/backend"
 npm run dev
-
 # Terminal B
 cd "C:/PRATHAM/College/MINOR PROJECT/code/Jaagruk/frontend"
 npm run dev
+
+# ── Daily boot (Docker) ──────────────────────────────────────
+# Start background
+docker-compose up -d
+# Rebuild & restart
+docker-compose up --build -d
+# Stop everything
+docker-compose down
+# See backend logs
+docker-compose logs -f backend
 
 # ── Health check ─────────────────────────────────────────────
 curl http://localhost:5000/api/health

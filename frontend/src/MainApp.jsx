@@ -22,6 +22,7 @@ function normalizeIssue(raw) {
     category: extra.category || '🛣️ Other',
     address: extra.address || '',
     locality: extra.locality || '',
+    department: raw.department || 'MCD',
     coordinates: {
       lat: raw.location?.lat ?? 0,
       lng: raw.location?.lng ?? 0,
@@ -1077,10 +1078,17 @@ const MainApp = () => {
                             {/* Category Badge */}
                             <div style={{
                               fontSize: '11px', color: '#f59e0b', fontWeight: '700',
-                              marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.05em',
+                              marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.05em',
                               wordBreak: 'break-word', overflowWrap: 'break-word', whiteSpace: 'normal'
                             }}>
                               {issue.category}
+                            </div>
+                            <div style={{
+                              fontSize: '10px', color: '#94a3b8', fontWeight: '500',
+                              marginBottom: '10px', textTransform: 'none',
+                              wordBreak: 'break-word', overflowWrap: 'break-word', whiteSpace: 'normal'
+                            }}>
+                              🏛️ {issue.department}
                             </div>
 
                             {/* Evidence thumbnail */}
@@ -1190,11 +1198,16 @@ const MainApp = () => {
 
                 {/* ===== MAP TAB ===== */}
                 {activeTab === 'map' && (
-                  <div>
-                    <div style={{ fontSize: '13px', fontWeight: 600, color: '#f43f5e', marginBottom: '14px' }}>
+                  <div style={{ position: 'relative', height: '520px', borderRadius: 12, overflow: 'hidden', border: '1px solid #1e2d45' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: '#f43f5e', marginBottom: '14px', position: 'absolute', top: -28, left: 0 }}>
                       🗺️ Live Delhi Map · {issues.length} reports pinned
                     </div>
-                    <MapView issues={issues} />
+                    <MapPage
+                      onPinOpen={(pin) => {
+                        setActiveTab('explore');
+                        setSelectedIssueId(pin.id);
+                      }}
+                    />
                   </div>
                 )}
 
@@ -1876,6 +1889,8 @@ const MainApp = () => {
             </div>
           </div>
         </div>
+        )}
+
         {/* ===== FLOATING ACTION BUTTON (Snap Issue) ===== */}
         <button
           onClick={() => setCameraOpen(true)}

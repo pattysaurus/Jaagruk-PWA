@@ -5,7 +5,7 @@ import { ConfirmDialogHost } from './components/ConfirmDialog.jsx';
 import { LandingPage } from './pages/LandingPage.jsx';
 import { AuthPage } from './pages/AuthPage.jsx';
 import { AdminLoginPage } from './pages/AdminLoginPage.jsx';
-import { AdminDashboard } from './pages/AdminDashboard.jsx';
+import AdminDashboard from './pages/AdminDashboard.jsx';
 import MainApp from './MainApp.jsx';
 import MapPage from './pages/MapPage.jsx';
 import { useAuth } from './lib/auth.jsx';
