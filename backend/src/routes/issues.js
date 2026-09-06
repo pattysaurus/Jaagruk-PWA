@@ -103,7 +103,7 @@ router.post(
 router.get('/', async (req, res, next) => {
   try {
     const { near } = req.query;
-    let query = { archived: false };
+    let query = { archived: { $ne: true } };
 
     if (near) {
       const [lng, lat] = near.split(',').map(Number);
