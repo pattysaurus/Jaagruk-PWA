@@ -29,6 +29,7 @@ export default function CaptureCamera({ onClose, onReport, onToast }) {
   const [location, setLocation] = useState(null);
   const [locationLoading, setLocationLoading] = useState(false);
   const [cameraError, setCameraError] = useState('');
+  const [validationWarning, setValidationWarning] = useState('');
   const [saving, setSaving] = useState(false);
 
   const startCamera = useCallback(async () => {
@@ -121,20 +122,33 @@ export default function CaptureCamera({ onClose, onReport, onToast }) {
     if (!photos.length || !location) return;
 
     setSaving(true);
+    setValidationWarning('');
 
     try {
-      await saveDraft({
+      const draft = await saveDraft({
         photos,
         ...location,
         address: 'Delhi',
         createdAt: new Date().toISOString(),
       });
 
-      onToast?.('Draft saved successfully.');
-      stopStream(streamRef.current);
-      onClose();
-    } catch {
-      setCameraError('Unable to save the draft locally.');
+      if (draft.isStale || draft.isPossibleDuplicate) {
+        const warnings = [];
+        if (draft.isStale) warnings.push('Photo appears to be old (>30 days).');
+        if (draft.isPossibleDuplicate) warnings.push('Similar issue already reported nearby.');
+        setValidationWarning(warnings.join(' '));
+        onToast?.('Draft saved with warnings.');
+      } else {
+        onToast?.('Draft saved successfully.');
+        stopStream(streamRef.current);
+        onClose();
+      }
+    } catch (err) {
+      if (err.status === 429) {
+        setCameraError('You have reached your capture limit. Please try again later.');
+      } else {
+        setCameraError('Unable to save the draft. Please check your connection.');
+      }
     } finally {
       setSaving(false);
     }
@@ -151,6 +165,7 @@ export default function CaptureCamera({ onClose, onReport, onToast }) {
         </div>
 
         {cameraError && <div style={styles.error}>{cameraError}</div>}
+        {validationWarning && <div style={styles.warning}>{validationWarning}</div>}
 
         <div style={styles.viewfinder}>
           <video ref={videoRef} muted playsInline />
@@ -254,6 +269,16 @@ const styles = {
     padding: 10,
     borderRadius: 10,
     marginBottom: 10,
+  },
+  warning: {
+    background: '#f59e0b',
+    color: '#000',
+    padding: 10,
+    borderRadius: 10,
+    marginBottom: 10,
+    fontSize: 13,
+    fontWeight: 600,
+    textAlign: 'center',
   },
   viewfinder: {
     position: 'relative',

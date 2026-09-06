@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import { Issue } from '../models/Issue.js';
 import { Vote } from '../models/Vote.js';
+import { Comment } from '../models/Comment.js';
 import { uploadImage, deleteImage } from '../services/storageService.js';
 import { upload } from '../middleware/upload.js';
 import { validateIssue } from '../middleware/validateIssue.js';
 import { requireAuth } from '../middleware/auth.js';
-import { legacyIssueLimiter } from '../middleware/rateLimit.js';
+import { legacyIssueLimiter, commentPostingLimiter } from '../middleware/rateLimit.js';
 import { log } from '../utils/logger.js';
 import { getResponsibleDepartment } from '../config/departments.js';
+import { emitEvent } from '../utils/eventBus.js';
 
 const router = Router();
 
@@ -77,7 +79,9 @@ router.post(
       });
 
       log('issue created', issue._id.toString(), 'by', req.user.username);
-      res.status(201).json(toApi(issue));
+      const apiIssue = toApi(issue);
+      emitEvent('NEW_ISSUE', apiIssue);
+      res.status(201).json(apiIssue);
     } catch (err) {
       // If S3 succeeded but DB write failed, clean up the orphan object so we
       // don't leak storage. Best-effort - log and continue with the real error.
@@ -96,12 +100,38 @@ router.post(
 );
 
 // GET /api/issues — public (read-only feed).
-router.get('/', async (_req, res, next) => {
+router.get('/', async (req, res, next) => {
   try {
-    const issues = await Issue.find({}).sort({ createdAt: -1 }).lean();
-    const shaped = issues.map((doc) => {
+    const { near } = req.query;
+    let query = { archived: false };
+
+    if (near) {
+      const [lng, lat] = near.split(',').map(Number);
+      const maxDistance = req.query.maxDistance ? Number(req.query.maxDistance) : 10000; // Default to 10km for map view
+
+      if (isNaN(lng) || isNaN(lat)) {
+        return res.status(400).json({ error: 'Invalid near coordinates' });
+      }
+
+      query.location = {
+        $near: {
+          $geometry: { type: 'Point', coordinates: [lng, lat] },
+          $maxDistance: maxDistance,
+        },
+      };
+    }
+
+    const issues = await Issue.find(query).sort({ createdAt: -1 }).lean();
+
+    const shaped = await Promise.all(issues.map(async (doc) => {
       const [lng, lat] = doc.location?.coordinates ?? [];
       const { status: _extraStatus, ...extraRest } = doc.extra || {};
+
+      const commentCount = await Comment.countDocuments({
+        issueId: doc._id,
+        isHidden: false
+      });
+
       return {
         id: doc._id.toString(),
         userId: doc.userId?.toString() ?? null,
@@ -115,8 +145,9 @@ router.get('/', async (_req, res, next) => {
         createdAt: doc.createdAt.toISOString(),
         flags: doc.flags,
         extra: extraRest,
+        commentCount,
       };
-    });
+    }));
     res.json(shaped);
   } catch (err) {
     next(err);
@@ -125,6 +156,9 @@ router.get('/', async (_req, res, next) => {
 
 // POST /api/issues/:id/upvote — authenticated. One vote per (issue, user).
 router.post('/:id/upvote', requireAuth, async (req, res, next) => {
+// ... (upvote logic)
+// (I will use a larger snippet for replacement to avoid ambiguity)
+
   try {
     const userId = req.user._id;
 
@@ -147,6 +181,73 @@ router.post('/:id/upvote', requireAuth, async (req, res, next) => {
       return res.status(404).json({ error: 'Issue not found' });
     }
     res.json({ id: issue._id.toString(), votes: issue.votes });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/issues/:id/resolve-request — authenticated citizens.
+router.post('/:id/resolve-request', requireAuth, async (req, res, next) => {
+  try {
+    const issue = await Issue.findByIdAndUpdate(
+      req.params.id,
+      { $set: { pendingResolution: true } },
+      { new: true }
+    );
+    if (!issue) {
+      return res.status(404).json({ error: 'Issue not found' });
+    }
+    res.json(toApi(issue));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/issues/:id/comments — public.
+router.get('/:id/comments', async (req, res, next) => {
+  try {
+    const comments = await Comment.find({
+      issueId: req.params.id,
+      isHidden: false
+    })
+    .populate('userId', 'username')
+    .sort({ createdAt: 1 })
+    .lean();
+
+    res.json(comments);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/issues/:id/comments — authenticated.
+router.post('/:id/comments', requireAuth, commentPostingLimiter, async (req, res, next) => {
+  try {
+    const { text, parentId } = req.body;
+    if (!text) {
+      return res.status(400).json({ error: 'Comment text is required' });
+    }
+
+    const comment = await Comment.create({
+      issueId: req.params.id,
+      userId: req.user._id,
+      parentId,
+      text,
+    });
+
+    // Emit event for real-time update
+    emitEvent('NEW_COMMENT', {
+      issueId: req.params.id,
+      comment: {
+        _id: comment._id,
+        text: comment.text,
+        userId: { username: req.user.username },
+        parentId: comment.parentId,
+        createdAt: comment.createdAt
+      }
+    });
+
+    res.status(201).json(comment);
   } catch (err) {
     next(err);
   }

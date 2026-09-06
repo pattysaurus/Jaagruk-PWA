@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import { Issue, ISSUE_STATUSES } from '../models/Issue.js';
 import { User } from '../models/User.js';
+import { AuditEvent } from '../models/AuditEvent.js';
+import { Comment } from '../models/Comment.js';
 import { deleteImage } from '../services/storageService.js';
 import { requireAuth, requireAdmin } from '../middleware/auth.js';
 import { log } from '../utils/logger.js';
 import { recordAudit } from '../utils/audit.js';
+import { emitEvent } from '../utils/eventBus.js';
 
 const router = Router();
 
@@ -39,12 +42,45 @@ function toApi(issue) {
   };
 }
 
+// GET /api/admin/audit — read-only timeline of admin actions.
+router.get('/audit', async (req, res, next) => {
+  try {
+    const { limit = 50, offset = 0 } = req.query;
+    const events = await AuditEvent.find({})
+      .sort({ createdAt: -1 })
+      .skip(Number(offset))
+      .limit(Number(limit))
+      .populate('actorId', 'username role')
+      .lean();
+
+    const shaped = events.map(e => ({
+      id: e._id.toString(),
+      actor: e.actorId ? {
+        id: e.actorId._id.toString(),
+        username: e.actorId.username
+      } : null,
+      action: e.action,
+      targetType: e.targetType,
+      targetId: e.targetId.toString(),
+      meta: e.meta,
+      createdAt: e.createdAt.toISOString(),
+    }));
+
+    res.json(shaped);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/admin/issues — list everything. Admin needs the full picture
 // including flagged content and posts by banned authors.
 router.get('/issues', async (req, res, next) => {
   try {
-    const { department } = req.query;
-    const query = department ? { department } : {};
+    const { department, pendingResolution } = req.query;
+    const query = {};
+    if (department) query.department = department;
+    if (pendingResolution === 'true') query.pendingResolution = true;
+
     const issues = await Issue.find(query).sort({ createdAt: -1 }).lean();
     const shaped = issues.map((doc) => {
       const [lng, lat] = doc.location?.coordinates ?? [];
@@ -83,7 +119,12 @@ router.patch('/issues/:id/status', async (req, res, next) => {
 
     const issue = await Issue.findByIdAndUpdate(
       req.params.id,
-      { $set: { status } },
+      {
+        $set: {
+          status,
+          ...(status === 'Resolved' ? { pendingResolution: false } : {})
+        }
+      },
       { new: true }
     );
     if (!issue) {
@@ -96,6 +137,11 @@ router.patch('/issues/:id/status', async (req, res, next) => {
       targetType: 'Issue',
       targetId: issue._id,
       meta: { newStatus: status },
+    });
+
+    emitEvent('ISSUE_STATUS_CHANGED', {
+      id: issue._id.toString(),
+      status: status
     });
 
     log('admin', req.user.username, 'set status', status, 'on issue', issue._id.toString());
@@ -299,6 +345,32 @@ router.patch('/users/:id/ban', async (req, res, next) => {
       target.bannedReason ? `reason="${target.bannedReason}"` : ''
     );
     res.json(User.buildPublic(target));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/admin/comments/:id/hide — mark a comment as hidden.
+router.patch('/comments/:id/hide', async (req, res, next) => {
+  try {
+    const comment = await Comment.findByIdAndUpdate(
+      req.params.id,
+      { $set: { isHidden: true, hiddenBy: req.user._id } },
+      { new: true }
+    );
+    if (!comment) {
+      return res.status(404).json({ code: 'not_found', message: 'Comment not found' });
+    }
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'hide_comment',
+      targetType: 'Comment',
+      targetId: comment._id,
+    });
+
+    log('admin', req.user.username, 'hid comment', comment._id.toString());
+    res.json({ success: true, id: comment._id });
   } catch (err) {
     next(err);
   }

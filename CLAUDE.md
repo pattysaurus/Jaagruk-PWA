@@ -133,14 +133,16 @@ backend/src/
 ├── server.js              # Express bootstrap, helmet, CORS, morgan
 ├── config/db.js           # Mongoose connection (strictQuery, serverSelectionTimeoutMS: 10s)
 ├── models/
-│   ├── Issue.js           # title/desc/imageUrl/imageKey/location(GeoJSON)/votes/flags/status/extra
+│   ├── Issue.js           # title/desc/imageUrl/imageKey/location(GeoJSON)/votes/flags/status/extra/pendingResolution/archived
 │   ├── User.js            # username/passwordHash/role/ageBracket/locality/bio/avatar/banState
 │   └── Vote.js            # issueId + userId, unique compound index
-├── services/storageService.js   # S3 abstraction (PutObject/DeleteObject, public URL builder)
+├── services/
+│   ├── storageService.js   # S3 abstraction (PutObject/DeleteObject, public URL builder)
+│   └── jobProcessor.js     # Background tasks: draft expiry, auto-archive, auto-decay
 ├── routes/
 │   ├── health.js          # GET /api/health
 │   ├── auth.js            # signup / login / me / PATCH me / change-password
-│   ├── issues.js          # POST/GET /api/issues, POST /api/issues/:id/upvote
+│   ├── issues.js          # POST/GET /api/issues, POST /api/issues/:id/upvote, POST /api/issues/:id/resolve-request
 │   └── admin.js           # admin-only moderation endpoints
 ├── middleware/
 │   ├── auth.js            # requireAuth, requireAdmin
@@ -224,8 +226,6 @@ Phase 2 (auth + admin) is now done. From `backend/README.md`:
 - Abusive language filter (Hindi + English)
 - Geo map view (Snapchat-Snap-Map style)
 - Forgot-password / email / refresh-token rotation
-- Comment system
-- Real-time updates (WebSocket/SSE)
 - Search beyond client-side substring matching
 - Audit log for admin actions
 - Soft-delete with restore window

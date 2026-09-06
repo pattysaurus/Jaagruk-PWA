@@ -74,6 +74,23 @@ const TILE_LAYERS = {
 const TILE_STORAGE_KEY = 'jaagruk.map.tileMode';
 const LEGEND_STORAGE_KEY = 'jaagruk.map.legendCollapsed';
 
+// Basic geocoding map for common Delhi localities to allow "jump-to" functionality.
+const LOCALITY_COORDS = {
+  'connaught place': [28.6315, 77.2167],
+  'hauz khas': [28.545, 77.1926],
+  'karol bagh': [28.6517, 77.1909],
+  'lajpat nagar': [28.5673, 77.2436],
+  'saket': [28.5245, 77.2066],
+  'dwarka': [28.582, 77.050],
+  'rohini': [28.704, 77.103],
+  'janakpuri': [28.625, 77.078],
+  'shahdara': [28.683, 77.283],
+  'preet vihar': [28.643, 77.278],
+  'vasant kunj': [28.528, 77.153],
+  'sarita vihar': [28.534, 77.278],
+  'okhla': [28.536, 77.273],
+};
+
 // Map a backend Issue document to the shape the pin UI needs. Mirrors
 // normalizeIssue() in MainApp.jsx but kept local so this page can be lifted
 // out of the dashboard shell without dragging the rest of the app along.
@@ -97,6 +114,7 @@ function toPin(raw) {
     locality: extra.locality || '',
     address: extra.address || '',
     votes: raw.votes ?? 0,
+    commentCount: raw.commentCount ?? 0,
     status: raw.status || extra.status || 'Pending Verification',
     lat,
     lng,
@@ -276,7 +294,7 @@ function FitToPins({ pins, defaultCenter, onReady }) {
 // Custom Leaflet control: tile-mode toggle + locate-me. Drawn into Leaflet's
 // control layer so it inherits the map's z-index and stacks correctly with
 // built-in zoom controls.
-function MapControls({ tileMode, onToggleTile, onLocate, locating }) {
+function MapControls({ tileMode, onToggleTile, onLocate, locating, onReportFromHere }) {
   const map = useMap();
   useEffect(() => {
     const Control = L.Control.extend({
@@ -301,6 +319,15 @@ function MapControls({ tileMode, onToggleTile, onLocate, locating }) {
         locateBtn.innerHTML = locating ? '⏳' : '📍';
         locateBtn.onclick = onLocate;
 
+        const reportBtn = L.DomUtil.create('button', 'jaagruk-ctrl-btn', container);
+        reportBtn.type = 'button';
+        reportBtn.title = 'Report issue here';
+        reportBtn.innerHTML = '📝';
+        reportBtn.onclick = () => {
+          const center = map.getCenter();
+          onReportFromHere(center.lat, center.lng);
+        };
+
         return container;
       },
     });
@@ -309,7 +336,7 @@ function MapControls({ tileMode, onToggleTile, onLocate, locating }) {
     return () => {
       ctrl.remove();
     };
-  }, [map, tileMode, locating, onToggleTile, onLocate]);
+  }, [map, tileMode, locating, onToggleTile, onLocate, onReportFromHere]);
   return null;
 }
 
@@ -331,7 +358,7 @@ function MapControls({ tileMode, onToggleTile, onLocate, locating }) {
  *     dashboard's modal can open issue details. If absent, the story card
  *     acts standalone (no "Open details" handler).
  */
-const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
+const MapPage = ({ fixedFullBleed = false, onPinOpen, onReportFromHere } = {}) => {
   const [pins, setPins] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -346,6 +373,8 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
     try { return localStorage.getItem(LEGEND_STORAGE_KEY) === '1'; }
     catch { return false; }
   });
+  const [searchLocality, setSearchLocality] = useState('');
+
 
   useEffect(() => {
     try { localStorage.setItem(TILE_STORAGE_KEY, tileMode); } catch {}
@@ -445,6 +474,21 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 },
     );
   };
+
+  const handleJumpToLocality = () => {
+    const query = searchLocality.toLowerCase().trim();
+    const coords = LOCALITY_COORDS[query];
+    if (coords) {
+      const map = mapRef.current;
+      if (map) {
+        map.flyTo(coords, 14, { duration: 0.8 });
+      }
+      setSearchLocality('');
+    } else {
+      alert('Locality not found. Try: Connaught Place, Saket, Dwarka, etc.');
+    }
+  };
+
 
   return (
     <div style={outerStyle}>
@@ -585,6 +629,7 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
           locating={locating}
           onToggleTile={() => setTileMode((m) => (m === 'dark' ? 'light' : 'dark'))}
           onLocate={handleLocate}
+          onReportFromHere={onReportFromHere}
         />
       </MapContainer>
 
@@ -595,9 +640,34 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
         border: '1px solid #1e2d45', borderRadius: 10, padding: '10px 14px',
         color: '#cbd5e1', fontSize: 13, lineHeight: 1.4,
         maxWidth: 260,
+        display: 'flex', flexDirection: 'column', gap: '8px'
       }}>
-        <div style={{ fontWeight: 700, color: '#f43f5e', marginBottom: 2, fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+        <div style={{ fontWeight: 700, color: '#f43f5e', fontSize: 11, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
           Live Issue Map
+        </div>
+        <div style={{ display: 'flex', gap: '6px' }}>
+          <input
+            type="text"
+            value={searchLocality}
+            onChange={(e) => setSearchLocality(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleJumpToLocality()}
+            placeholder="Jump to locality..."
+            style={{
+              flex: 1, background: 'rgba(0,0,0,0.3)', border: '1px solid #2a3a52',
+              borderRadius: '6px', padding: '4px 8px', color: '#f8fafc', fontSize: '11px',
+              outline: 'none', fontFamily: 'inherit'
+            }}
+          />
+          <button
+            onClick={handleJumpToLocality}
+            style={{
+              background: 'rgba(244,63,94,0.2)', border: '1px solid #f43f5e',
+              borderRadius: '6px', color: '#f43f5e', fontSize: '11px',
+              cursor: 'pointer', padding: '4px 8px', fontWeight: '600'
+            }}
+          >
+            Go
+          </button>
         </div>
         {loading && <span>Loading pins…</span>}
         {!loading && (
@@ -728,9 +798,14 @@ const MapPage = ({ fixedFullBleed = false, onPinOpen } = {}) => {
                 display: 'flex', alignItems: 'center', gap: 12,
                 paddingTop: 12, borderTop: '1px solid #1e2d45',
               }}>
-                <span style={{ color: '#f43f5e', fontWeight: 700, fontSize: 13 }}>
-                  ▲ {activePin.votes} upvote{activePin.votes === 1 ? '' : 's'}
-                </span>
+                <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+                  <span style={{ color: '#f43f5e', fontWeight: 700, fontSize: 13 }}>
+                    ▲ {activePin.votes} upvote{activePin.votes === 1 ? '' : 's'}
+                  </span>
+                  <span style={{ color: '#94a3b8', fontWeight: 700, fontSize: 13 }}>
+                    💬 {activePin.commentCount || 0}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => {

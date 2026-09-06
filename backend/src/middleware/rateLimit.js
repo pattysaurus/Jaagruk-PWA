@@ -96,3 +96,15 @@ export const legacyIssueLimiter = rateLimit({
   legacyHeaders: false,
   message: rateLimitedMessage('legacy submissions', 20),
 });
+
+/**
+ * Per-user hourly comment posting cap. Prevents spamming threads.
+ */
+export const commentPostingLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: readMax('COMMENT_MAX_PER_HOUR', 20),
+  keyGenerator: userKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: rateLimitedMessage('comments', 20),
+});

@@ -37,6 +37,7 @@ export function DraftFinishDialog({ draft, onSubmitted, onClose, onExpired }) {
   const [lng, setLng] = useState(draft?.location?.lng ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [clusterWarning, setClusterWarning] = useState(null);
 
   // Lock body scroll while the dialog is open.
   useEffect(() => {
@@ -45,6 +46,42 @@ export function DraftFinishDialog({ draft, onSubmitted, onClose, onExpired }) {
       document.body.style.overflow = '';
     };
   }, []);
+
+  // Geo-cluster dedupe suggestion (Feature A)
+  useEffect(() => {
+    if (!category || !lat || !lng) {
+      setClusterWarning(null);
+      return;
+    }
+
+    async function checkCluster() {
+      try {
+        // Fetch issues within 100m
+        const issues = await api.get(`/issues?near=${lng},${lat}&maxDistance=100`);
+
+        const sevenDaysAgo = new Date();
+        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+        const matches = issues.filter(i =>
+          i.extra?.category === category &&
+          new Date(i.createdAt) > sevenDaysAgo
+        );
+
+        if (matches.length >= 3) {
+          setClusterWarning({
+            message: `Looks like a duplicate! ${matches.length} similar issues reported here recently. View existing?`,
+            issues: matches,
+          });
+        } else {
+          setClusterWarning(null);
+        }
+      } catch (err) {
+        console.error('Cluster check failed', err);
+      }
+    }
+
+    checkCluster();
+  }, [category, lat, lng]);
 
   if (!draft) return null;
 
@@ -248,6 +285,46 @@ export function DraftFinishDialog({ draft, onSubmitted, onClose, onExpired }) {
             }}
           >
             {error}
+          </div>
+        )}
+
+        {clusterWarning && (
+          <div
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'rgba(245, 158, 11, 0.12)',
+              border: '1px solid rgba(245, 158, 11, 0.35)',
+              borderRadius: '8px',
+              color: '#f59e0b',
+              fontSize: '13px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '10px',
+            }}
+          >
+            <span>{clusterWarning.message}</span>
+            <button
+              onClick={() => {
+                setClusterWarning(null);
+                onClose?.();
+                // We don't have a "jump to issues" but closing the dialog
+                // and being on the dashboard is the start.
+              }}
+              style={{
+                background: '#f59e0b',
+                color: '#000',
+                border: 'none',
+                borderRadius: '4px',
+                padding: '4px 8px',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+              }}
+            >
+              View
+            </button>
           </div>
         )}
 

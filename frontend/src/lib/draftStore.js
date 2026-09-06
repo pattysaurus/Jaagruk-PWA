@@ -1,54 +1,70 @@
-import { openDB } from 'idb';
+import { api } from './api';
 
-const DB_NAME = 'jaagruk_offline_db';
-const STORE_NAME = 'drafts';
+/**
+ * Server-side Draft Store
+ * Replaces IndexedDB with calls to /api/drafts.
+ */
 
-const dbPromise = openDB(DB_NAME, 1, {
-  upgrade(db) {
-    if (!db.objectStoreNames.contains(STORE_NAME)) {
-      db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-    }
-  },
-});
+export async function saveDraft({ photos, latitude, longitude, accuracy, address, createdAt }) {
+  if (!photos || photos.length === 0) {
+    throw new Error('At least one photo is required to save a draft.');
+  }
 
-export async function saveDraft(draftData) {
-  const draft = {
-    id: draftData.id || `draft_${Date.now()}`,
-    photos: Array.isArray(draftData.photos) ? draftData.photos.slice(0, 4) : [],
-    latitude: Number(draftData.latitude),
-    longitude: Number(draftData.longitude),
-    accuracy: Number(draftData.accuracy || 0),
-    address: draftData.address || '',
-    createdAt: draftData.createdAt || new Date().toISOString(),
+  // The backend expects multipart/form-data (multers).
+  // We take the first photo (dataURL), convert it to a Blob, and upload.
+  const dataUrl = photos[0];
+  const blob = await (await fetch(dataUrl)).blob();
+
+  const formData = new FormData();
+  formData.append('image', blob, 'capture.jpg');
+  formData.append('lat', latitude);
+  formData.append('lng', longitude);
+  formData.append('address', address || 'Delhi');
+
+  const result = await api.postForm('/drafts', formData);
+
+  // Map server response to the shape expected by the frontend UI
+  return {
+    id: result.id,
+    photos: [result.imageUrl], // For now, we only store one server-side
+    latitude: latitude,
+    longitude: longitude,
+    accuracy: accuracy,
+    address: address || 'Delhi',
+    createdAt: new Date().toISOString(),
+    isStale: result.isStale,
+    isPossibleDuplicate: result.isPossibleDuplicate,
   };
-
-  const db = await dbPromise;
-  await db.put(STORE_NAME, draft);
-  window.dispatchEvent(new Event('jaagruk:drafts-changed'));
-  return draft;
 }
 
 export async function getAllDrafts() {
-  const db = await dbPromise;
-  const drafts = await db.getAll(STORE_NAME);
+  const drafts = await api.get('/drafts/me');
 
-  return drafts.sort(
-    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-  );
+  // Map server shape to frontend shape
+  return drafts.map(d => ({
+    id: d.id,
+    photos: [d.imageUrl],
+    latitude: d.location.lat,
+    longitude: d.location.lng,
+    accuracy: 0, // Backend doesn't store accuracy yet
+    address: 'Delhi', // Backend doesn't store address in Draft model yet
+    createdAt: d.createdAt,
+  }));
 }
 
 export async function getDraftById(id) {
-  const db = await dbPromise;
-  return db.get(STORE_NAME, id);
+  // The current backend doesn't have a GET /api/drafts/:id endpoint.
+  // For now, we fetch all and find it, or we can add the endpoint.
+  const all = await getAllDrafts();
+  return all.find(d => d.id === id);
 }
 
 export async function deleteDraft(id) {
-  const db = await dbPromise;
-  await db.delete(STORE_NAME, id);
+  await api.del(`/drafts/${id}`);
   window.dispatchEvent(new Event('jaagruk:drafts-changed'));
 }
 
 export async function getDraftsCount() {
-  const db = await dbPromise;
-  return db.count(STORE_NAME);
+  const drafts = await getAllDrafts();
+  return drafts.length;
 }

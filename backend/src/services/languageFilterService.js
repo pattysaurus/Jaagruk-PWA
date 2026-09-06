@@ -1,4 +1,6 @@
-import Filter from 'bad-words';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const BadWords = require('bad-words');
 import { log } from '../utils/logger.js';
 
 /**
@@ -6,7 +8,9 @@ import { log } from '../utils/logger.js';
  * Filters profanity in both English and Hindi (Devanagari and Transliterated).
  */
 
-const filter = new Filter();
+// Handle the various ways bad-words can be exported across different Node/Package versions
+const FilterConstructor = BadWords.default || BadWords.Filter || BadWords;
+const filter = new FilterConstructor();
 
 // Curated list of common Hindi slurs/abusive words (mix of Devanagari and Romanized)
 // This is a starting point and can be expanded.
@@ -36,12 +40,14 @@ export async function filterText(text) {
   // Formula: (count of bad words / total words) * 100
   const words = cleanedText.split(/\s+/);
   let badWordCount = 0;
+  const flaggedWords = [];
 
   // Since .clean() replaces words with *, we can compare the original and cleaned
   const cleanedWords = filtered.split(/\s+/);
   cleanedWords.forEach((word, index) => {
     if (word !== words[index]) {
       badWordCount++;
+      flaggedWords.push(words[index]);
     }
   });
 
@@ -56,5 +62,6 @@ export async function filterText(text) {
     filteredText: filtered,
     isToxic,
     toxicityScore: Math.round(toxicityScore),
+    flaggedWords,
   };
 }

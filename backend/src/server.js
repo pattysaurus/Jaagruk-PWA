@@ -3,10 +3,13 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import { startJobProcessor } from './services/jobProcessor.js';
+import { emitEvent, onEvent } from './utils/eventBus.js';
 
 import { connectDB } from './config/db.js';
 import healthRouter from './routes/health.js';
 import issuesRouter from './routes/issues.js';
+import eventsRouter from './routes/events.js';
 import authRouter from './routes/auth.js';
 import adminRouter from './routes/admin.js';
 import draftsRouter from './routes/drafts.js';
@@ -59,6 +62,9 @@ app.get('/', (_req, res) => {
 
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
+
+app.use('/api/events', eventsRouter);
+
 app.use('/api/issues', issuesRouter);
 app.use('/api/drafts', draftsRouter);
 app.use('/api/admin', adminRouter);
@@ -77,6 +83,7 @@ app.use(errorHandler);
 async function start() {
   try {
     await connectDB();
+    startJobProcessor();
     app.listen(PORT, () => log(`listening on http://localhost:${PORT}`));
   } catch (err) {
     logError('startup failed:', err.message);

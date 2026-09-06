@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 
-const auditSchema = new mongoose.Schema({
+const auditEventSchema = new mongoose.Schema({
   actorId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -10,13 +10,12 @@ const auditSchema = new mongoose.Schema({
   action: {
     type: String,
     required: true,
-    index: true,
+    index: true, // e.g., 'ban_user', 'resolve_issue', 'delete_issue'
   },
   targetType: {
     type: String,
-    enum: ['Issue', 'User', 'System'],
     required: true,
-    index: true,
+    index: true, // 'User' or 'Issue'
   },
   targetId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -25,13 +24,11 @@ const auditSchema = new mongoose.Schema({
   },
   meta: {
     type: mongoose.Schema.Types.Mixed,
-    default: {},
-  },
-  createdAt: {
-    type: Date,
-    default: Date.now,
-    index: true,
+    // Store context: { reason: '...', oldStatus: '...', newStatus: '...' }
   },
 }, { timestamps: true });
 
-export const AuditEvent = mongoose.model('AuditEvent', auditSchema);
+// Index for chronological timeline queries
+auditEventSchema.index({ createdAt: -1 });
+
+export const AuditEvent = mongoose.model('AuditEvent', auditEventSchema);

@@ -34,6 +34,7 @@ const TABS = [
   { id: 'issues', label: '📋 Issues' },
   { id: 'users', label: '👥 Users' },
   { id: 'banned', label: '🚫 Banned' },
+  { id: 'audit', label: '📜 Audit' },
 ];
 
 /**
@@ -55,6 +56,7 @@ function normalizeIssue(raw) {
     userWhoReported: raw.extra?.userWhoReported || 'Anonymous',
     votes: raw.votes ?? 0,
     status: raw.status || 'Pending Verification',
+    pendingResolution: !!raw.pendingResolution,
     aiGenerated: !!raw.flags?.aiGenerated,
     createdAt: raw.createdAt,
   };
@@ -82,10 +84,14 @@ export default function AdminDashboard() {
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
   const [usersError, setUsersError] = useState(null);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(true);
+  const [auditError, setAuditError] = useState(null);
 
   const [issueSearch, setIssueSearch] = useState('');
   const [issueStatusFilter, setIssueStatusFilter] = useState('All');
   const [issueDepartmentFilter, setIssueDepartmentFilter] = useState('All');
+  const [issuePendingFilter, setIssuePendingFilter] = useState('All');
   const [userSearch, setUserSearch] = useState('');
 
   const [pendingIssueIds, setPendingIssueIds] = useState(() => new Set());
@@ -120,8 +126,23 @@ export default function AdminDashboard() {
     }
   };
 
+  // ----- LOAD AUDIT LOGS -----
+  const loadAuditLogs = async () => {
+    setAuditLoading(true);
+    setAuditError(null);
+    try {
+      const data = await api.get('/admin/audit', ADMIN);
+      setAuditLogs(data);
+    } catch (err) {
+      setAuditError(err.message);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
   useEffect(() => { loadIssues(); }, []);
   useEffect(() => { if (tab !== 'issues') loadUsers(); }, [tab]);
+  useEffect(() => { if (tab === 'audit') loadAuditLogs(); }, [tab]);
 
   // ----- ISSUE ACTIONS -----
   const handleStatusChange = async (issueId, newStatus) => {
@@ -260,6 +281,8 @@ export default function AdminDashboard() {
     return issues.filter((i) => {
       if (issueStatusFilter !== 'All' && i.status !== issueStatusFilter) return false;
       if (issueDepartmentFilter !== 'All' && i.department !== issueDepartmentFilter) return false;
+      if (issuePendingFilter === 'true' && !i.pendingResolution) return false;
+      if (issuePendingFilter === 'false' && i.pendingResolution) return false;
       if (!term) return true;
       return (
         i.title.toLowerCase().includes(term) ||
@@ -269,7 +292,7 @@ export default function AdminDashboard() {
         i.userWhoReported.toLowerCase().includes(term)
       );
     });
-  }, [issues, issueSearch, issueStatusFilter, issueDepartmentFilter]);
+  }, [issues, issueSearch, issueStatusFilter, issueDepartmentFilter, issuePendingFilter]);
 
   const filteredUsers = useMemo(() => {
     const term = userSearch.trim().toLowerCase();
@@ -434,6 +457,15 @@ export default function AdminDashboard() {
                 <option value="Delhi Jal Board">Delhi Jal Board</option>
                 <option value="BSES Rajdhani">BSES Rajdhani</option>
                 <option value="Tata Power DDL">Tata Power DDL</option>
+              </select>
+              <select
+                value={issuePendingFilter}
+                onChange={(e) => setIssuePendingFilter(e.target.value)}
+                style={{ ...inputStyle, flex: '0 0 220px', cursor: 'pointer' }}
+              >
+                <option value="All">All resolution requests</option>
+                <option value="true">Pending Resolution</option>
+                <option value="false">No Request</option>
               </select>
             </div>
 
@@ -739,6 +771,82 @@ export default function AdminDashboard() {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        )}
+        {/* ============ AUDIT TAB ============ */}
+        {tab === 'audit' && (
+          <div>
+            <h1 style={{ fontSize: '22px', fontWeight: 'bold', marginBottom: '8px' }}>
+              Admin Audit Log
+            </h1>
+            <p style={{ color: '#94a3b8', fontSize: '13px', marginBottom: '20px' }}>
+              Chronological record of all moderation actions taken by administrators.
+            </p>
+
+            {auditLoading && <div style={{ color: '#94a3b8' }}>Loading logs…</div>}
+            {auditError && (
+              <div style={{
+                padding: '16px',
+                background: 'rgba(244, 63, 94, 0.1)',
+                border: '1px solid rgba(244, 63, 94, 0.3)',
+                borderRadius: '8px',
+                color: '#fb7185',
+                marginBottom: '16px',
+              }}>
+                Error: {auditError}
+              </div>
+            )}
+
+            {!auditLoading && !auditError && (
+              <div style={{ display: 'grid', gap: '12px' }}>
+                {auditLogs.length === 0 && (
+                  <div style={{ ...cardStyle, color: '#94a3b8', textAlign: 'center', padding: '40px' }}>
+                    No audit events recorded.
+                  </div>
+                )}
+                {auditLogs.map((event) => (
+                  <div key={event.id} style={{ ...cardStyle, display: 'flex', gap: '16px', alignItems: 'center' }}>
+                    <div style={{
+                      width: '40px', height: '40px',
+                      background: 'rgba(244, 63, 94, 0.15)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                      borderRadius: '8px',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      flexShrink: 0,
+                      fontSize: '18px',
+                    }}>
+                      📜
+                    </div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                        <span style={{ fontSize: '14px', fontWeight: '600', color: '#f8fafc' }}>
+                          {event.action.replace('_', ' ').toUpperCase()}
+                        </span>
+                        <span style={{ fontSize: '11px', color: '#64748b' }}>
+                          {new Date(event.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#94a3b8' }}>
+                        Admin <strong style={{ color: '#cbd5e1' }}>{event.actor?.username || 'Unknown'}</strong> performed action on {event.targetType} <strong style={{ color: '#cbd5e1' }}>#{event.targetId.slice(-6)}</strong>
+                      </div>
+                      {event.meta && Object.keys(event.meta).length > 0 && (
+                        <div style={{
+                          marginTop: '8px',
+                          padding: '6px 10px',
+                          background: 'rgba(15, 23, 42, 0.6)',
+                          borderRadius: '6px',
+                          fontSize: '11px',
+                          color: '#64748b',
+                          borderLeft: '3px solid #f43f5e',
+                        }}>
+                          {Object.entries(event.meta).map(([k, v]) => `${k}: ${v}`).join(' | ')}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
           </div>

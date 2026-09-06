@@ -68,6 +68,9 @@ const IssueSchema = new Schema(
     flags: {
       aiGenerated: { type: Boolean, default: false },
       nsfw: { type: Boolean, default: false },
+      autoCorrected: { type: Boolean, default: false },
+      validationConfidence: { type: Number, default: 0 },
+      validationNote: { type: String },
     },
     imageHash: { type: String, index: true }, // Perceptual hash for duplicate detection (Feature A)
 
@@ -77,6 +80,8 @@ const IssueSchema = new Schema(
     // (per the design decision on 2026-08-19) — this is a review queue,
     // not a hide. Cleared by PATCH /api/admin/issues/:id/approve.
     pendingModeration: { type: Boolean, default: false, index: true },
+    pendingResolution: { type: Boolean, default: false, index: true },
+    archived: { type: Boolean, default: false, index: true },
     department: { type: String, index: true }, // Responsible authority (Feature M)
 
     // Free-form metadata from the client (category, address, locality,

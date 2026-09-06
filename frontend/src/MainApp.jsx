@@ -32,6 +32,7 @@ function normalizeIssue(raw) {
     // Top-level `status` is canonical post-Phase 2.2. Fall back to `extra.status`
     // for any old data ingested before the migration ran.
     status: raw.status || extra.status || 'Pending Verification',
+    autoCorrected: raw.flags?.autoCorrected || false,
     timestamp: raw.createdAt ? new Date(raw.createdAt).getTime() : Date.now(),
     image: raw.image || null,
     photos: raw.photos || [],
@@ -168,6 +169,26 @@ const MainApp = () => {
 
   // ===== MASTER/DETAIL STATE =====
   const [selectedIssueId, setSelectedIssueId] = useState(null);
+  const [comments, setComments] = useState([]);
+  const [newCommentText, setNewCommentText] = useState('');
+
+  // Fetch comments whenever the selected issue changes
+  useEffect(() => {
+    if (!selectedIssueId) {
+      setComments([]);
+      setNewCommentText('');
+      return;
+    }
+    (async () => {
+      try {
+        const data = await api.get(`/issues/${selectedIssueId}/comments`);
+        setComments(data);
+      } catch (err) {
+        console.error('Failed to load comments:', err.message);
+      }
+    })();
+  }, [selectedIssueId]);
+
 
   // ===== NEWS ACCORDION STATE =====
   const [expandedNewsIndex, setExpandedNewsIndex] = useState(null);
@@ -242,6 +263,41 @@ const MainApp = () => {
     return () => clearTimeout(id);
   }, [toast]);
 
+  // ========== REAL-TIME UPDATES (SSE) ==========
+  useEffect(() => {
+    const eventSource = new EventSource(`${import.meta.env.VITE_API_URL}/events`);
+
+    const handleNewIssue = (e) => {
+      const newIssue = normalizeIssue(JSON.parse(e.data));
+      if (newIssue) {
+        setIssues(prev => [newIssue, ...prev]);
+        setToast('🚨 New civic issue reported in your area!');
+      }
+    };
+
+    const handleNewComment = (e) => {
+      const { issueId, comment } = JSON.parse(e.data);
+      if (issueId === selectedIssueId) {
+        setComments(prev => [...prev, comment]);
+      }
+    };
+
+    const handleStatusChange = (e) => {
+      const { id, status } = JSON.parse(e.data);
+      setIssues(prev => prev.map(issue =>
+        issue.id === id ? { ...issue, status } : issue
+      ));
+    };
+
+    eventSource.addEventListener('NEW_ISSUE', handleNewIssue);
+    eventSource.addEventListener('NEW_COMMENT', handleNewComment);
+    eventSource.addEventListener('ISSUE_STATUS_CHANGED', handleStatusChange);
+
+    return () => {
+      eventSource.close();
+    };
+  }, [selectedIssueId]);
+
   // ========== PERSIST DASHBOARD STATE TO LOCALSTORAGE ==========
   useEffect(() => { localStorage.setItem('activePage', activePage); }, [activePage]);
   useEffect(() => { localStorage.setItem('activeTab', activeTab); }, [activeTab]);
@@ -261,6 +317,51 @@ const MainApp = () => {
     })();
     return () => { cancelled = true; };
   }, []);
+
+  // ========== REAL-TIME UPDATES (SSE) ==========
+  useEffect(() => {
+    // EventSource requires the full URL. api.baseUrl (or the env var) is used.
+    // We assume api.js provides access to the base URL or we use the relative path
+    // if the browser handles it (which it does if hosted on the same origin).
+    const eventSource = new EventSource(`${import.meta.env.VITE_API_URL}/events`);
+
+    const handleNewIssue = (event) => {
+      const newIssueRaw = JSON.parse(event.data);
+      const normalized = normalizeIssue(newIssueRaw);
+      if (normalized) {
+        setIssues(prev => [normalized, ...prev]);
+        setToast('🚨 New civic issue reported in your area!');
+      }
+    };
+
+    const handleNewComment = (event) => {
+      const { issueId, comment } = JSON.parse(event.data);
+      if (selectedIssueId === issueId) {
+        setComments(prev => [...prev, comment]);
+      }
+    };
+
+    const handleStatusChanged = (event) => {
+      const { id, status } = JSON.parse(event.data);
+      setIssues(prev => prev.map(issue =>
+        issue.id === id ? { ...issue, status } : issue
+      ));
+    };
+
+    eventSource.addEventListener('NEW_ISSUE', handleNewIssue);
+    eventSource.addEventListener('NEW_COMMENT', handleNewComment);
+    eventSource.addEventListener('ISSUE_STATUS_CHANGED', handleStatusChanged);
+
+    eventSource.onopen = () => console.log('[jaagruk] Connected to real-time stream');
+    eventSource.onerror = (err) => {
+      console.error('SSE connection error:', err);
+      eventSource.close();
+    };
+
+    return () => {
+      eventSource.close();
+    };
+  }, [selectedIssueId]);
 
   // ========== FIRESTORM IGNITION TIMEOUT ==========
   useEffect(() => {
@@ -365,6 +466,60 @@ const MainApp = () => {
     }
   };
 
+  const handlePostComment = async (parentId = null) => {
+    if (!user) { alert('Please log in to comment'); return; }
+    const text = parentId
+      ? (await prompt('Reply to comment:')) // Simple prompt for nested replies for now
+      : newCommentText;
+
+    if (!text || text.trim().length === 0) return;
+
+    try {
+      const comment = await api.post(`/issues/${selectedIssueId}/comments`, {
+        text: text.trim(),
+        parentId
+      });
+      setComments(prev => [...prev, comment]);
+      if (!parentId) setNewCommentText('');
+      setToast('💬 Comment posted!');
+    } catch (err) {
+      alert('❌ Failed to post comment: ' + err.message);
+    }
+  };
+
+  const renderComments = (parentId = null, depth = 0) => {
+    return comments
+      .filter(c => c.parentId === parentId)
+      .map(c => (
+        <div key={c._id} style={{
+          marginLeft: depth > 0 ? '20px' : '0',
+          padding: '10px',
+          borderLeft: depth > 0 ? '2px solid #1e2d45' : 'none',
+          background: depth > 0 ? 'rgba(15,23,42,0.3)' : 'transparent',
+          borderRadius: '8px',
+          marginBottom: '8px'
+        }}>
+          <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#f43f5e', marginBottom: '4px' }}>
+            {c.userId?.username || 'Anonymous'}
+          </div>
+          <div style={{ fontSize: '13px', color: '#cbd5e1', marginBottom: '8px' }}>
+            {c.text}
+          </div>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+             <button onClick={() => handlePostComment(c._id)} style={{
+               background: 'none', border: 'none', color: '#94a3b8', fontSize: '11px', cursor: 'pointer', padding: 0
+             }}>
+               Reply
+             </button>
+             <span style={{ fontSize: '10px', color: '#4b5563' }}>
+               {new Date(c.createdAt).toLocaleDateString()}
+             </span>
+          </div>
+          {depth < 3 && renderComments(c._id, depth + 1)}
+        </div>
+      ));
+  };
+
   // ========== IMAGE HANDLER ==========
   const handleImageUpload = (e) => {
     const file = e.target.files[0];
@@ -403,6 +558,18 @@ const MainApp = () => {
       setReportData({ ...reportData, coordinates: { lat: 28.6139, lng: 77.2090 }, coordinatesLocked: true });
     }
   };
+
+  const handleReportFromHere = (lat, lng) => {
+    setReportData((prev) => ({
+      ...prev,
+      coordinates: { lat, lng },
+      coordinatesLocked: true,
+    }));
+    setActiveTab('report');
+    setActivePage('home');
+    setToast('📍 Location locked from map. Please capture evidence to continue.');
+  };
+
 
   // ========== CAMERA HANDOFF ==========
   // CaptureCamera calls this when the user picks "Report Issue Now".
@@ -499,7 +666,22 @@ const MainApp = () => {
     window.open(`https://twitter.com/intent/tweet?text=${tweetText}`, '_blank');
   };
 
+  const handleResolveRequest = async (issueId, e) => {
+    e.stopPropagation();
+    if (!user) { alert('Please log in to mark as resolved'); return; }
+    try {
+      await api.post(`/issues/${issueId}/resolve-request`, {});
+      setIssues(prev => prev.map(issue =>
+        issue.id === issueId ? { ...issue, pendingResolution: true } : issue
+      ));
+      setToast('✅ Resolution request submitted. Admin will verify.');
+    } catch (err) {
+      alert('❌ Could not submit request: ' + err.message);
+    }
+  };
+
   // ========== STATUS COLOR HANDLER ==========
+
   const getStatusColor = (status) => {
     switch (status) {
       case 'Pending Verification': return '#94a3b8';
@@ -705,6 +887,23 @@ const MainApp = () => {
                 ✕ Close
               </button>
 
+              {/* AI Auto-Correction Banner */}
+              {selectedIssue.autoCorrected && (
+                <div style={{
+                  padding: '10px 14px',
+                  background: 'rgba(56, 189, 248, 0.15)',
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  borderRadius: '8px',
+                  color: '#38bdf8',
+                  fontSize: '13px',
+                  fontWeight: '500',
+                  marginBottom: '16px',
+                  display: 'flex', alignItems: 'center', gap: '8px'
+                }}>
+                  <span>✨</span> We updated the title/category based on the photo — tap to review.
+                </div>
+              )}
+
               {/* Category Badge */}
               <div style={{
                 display: 'inline-block', padding: '6px 14px',
@@ -782,6 +981,48 @@ const MainApp = () => {
                 ))}
               </div>
 
+              {/* Comments Section */}
+              <div style={{ marginBottom: '20px' }}>
+                <div style={{ fontSize: '10px', fontWeight: '600', color: '#4b5563', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '12px' }}>
+                  Community Discussion ({comments.length})
+                </div>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                  <input
+                    type="text"
+                    value={newCommentText}
+                    onChange={(e) => setNewCommentText(e.target.value)}
+                    placeholder={user ? "Add a comment..." : "Log in to discuss"}
+                    disabled={!user}
+                    style={{ ...inputStyle, flex: 1, padding: '8px 12px', fontSize: '13px' }}
+                  />
+                  <button
+                    onClick={() => handlePostComment()}
+                    disabled={!user || !newCommentText.trim()}
+                    style={{
+                      padding: '8px 16px',
+                      background: (!user || !newCommentText.trim()) ? 'rgba(148,163,184,0.15)' : '#f43f5e',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 'bold',
+                      cursor: (!user || !newCommentText.trim()) ? 'not-allowed' : 'pointer'
+                    }}
+                  >
+                    Post
+                  </button>
+                </div>
+                <div style={{ maxHeight: '300px', overflowY: 'auto', paddingRight: '8px' }}>
+                  {comments.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: '20px', color: '#4b5563', fontSize: '13px', fontStyle: 'italic' }}>
+                      No comments yet. Be the first to start the discussion!
+                    </div>
+                  ) : (
+                    renderComments()
+                  )}
+                </div>
+              </div>
+
               {/* GPS Coordinates Link */}
               <div style={{ marginBottom: '20px' }}>
                 <div style={{ fontSize: '10px', fontWeight: '600', color: '#4b5563', textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: '6px' }}>
@@ -807,6 +1048,24 @@ const MainApp = () => {
                 }}>
                   {selectedIssue.status}
                 </div>
+                {user && selectedIssue.status !== 'Resolved' && !selectedIssue.pendingResolution && (
+                  <button
+                    onClick={(e) => handleResolveRequest(selectedIssue.id, e)}
+                    style={{
+                      padding: '8px 14px',
+                      background: 'rgba(16, 185, 129, 0.15)',
+                      border: '1px solid rgba(16, 185, 129, 0.3)',
+                      borderRadius: '8px',
+                      color: '#10b981',
+                      fontSize: '12px',
+                      fontWeight: '600',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    ✅ Mark as Resolved
+                  </button>
+                )}
                 {(() => {
                   const chrono = getChronoDisplay(selectedIssue);
                   return (
@@ -975,6 +1234,7 @@ const MainApp = () => {
                 setActiveTab('explore');
                 setSelectedIssueId(pin.id);
               }}
+              onReportFromHere={handleReportFromHere}
             />
           </div>
         )}
@@ -1207,6 +1467,7 @@ const MainApp = () => {
                         setActiveTab('explore');
                         setSelectedIssueId(pin.id);
                       }}
+                      onReportFromHere={handleReportFromHere}
                     />
                   </div>
                 )}
