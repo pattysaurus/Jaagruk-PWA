@@ -1,6 +1,8 @@
 import { ValidationJob } from '../models/ValidationJob.js';
 import { Issue } from '../models/Issue.js';
+import { User } from '../models/User.js';
 import { validateIssueContent } from './aiValidationService.js';
+import { deleteImage } from './storageService.js';
 import { log } from '../utils/logger.js';
 import { recordAudit } from '../utils/audit.js';
 
@@ -36,6 +38,45 @@ async function processAutoDecay() {
   );
   if (result.modifiedCount > 0) {
     log(`Auto-decayed ${result.modifiedCount} low-vote issues`);
+  }
+}
+
+async function processHardDeletes() {
+  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+  // 1. Hard-delete Issues + S3 cleanup
+  const deletedIssues = await Issue.find({ deletedAt: { $lt: thirtyDaysAgo } }).lean();
+  for (const issue of deletedIssues) {
+    try {
+      if (issue.imageKey) {
+        await deleteImage(issue.imageKey);
+      }
+      await Issue.deleteOne({ _id: issue._id });
+      await recordAudit({
+        actorId: null, // System action
+        action: 'hard_delete_issue',
+        targetType: 'Issue',
+        targetId: issue._id,
+      });
+    } catch (err) {
+      log('Hard-delete failed for issue', issue._id.toString(), err.message);
+    }
+  }
+
+  // 2. Hard-delete Users
+  const deletedUsers = await User.find({ deletedAt: { $lt: thirtyDaysAgo } }).lean();
+  for (const user of deletedUsers) {
+    try {
+      await User.deleteOne({ _id: user._id });
+      await recordAudit({
+        actorId: null, // System action
+        action: 'hard_delete_user',
+        targetType: 'User',
+        targetId: user._id,
+      });
+    } catch (err) {
+      log('Hard-delete failed for user', user._id.toString(), err.message);
+    }
   }
 }
 
@@ -106,6 +147,7 @@ export function startJobProcessor(intervalMs = 30000) {
       await processValidationJobs();
       await processAutoArchive();
       await processAutoDecay();
+      await processHardDeletes();
     } catch (err) {
       console.error('[jaagruk] Job processor loop error:', err.message);
     }

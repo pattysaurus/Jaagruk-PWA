@@ -85,10 +85,10 @@
 
 #### J. Soft-delete with restore window
 **Why:** Mistakes happen; admins shouldn't permanently nuke an issue with one click.
-- [ ] Add `deletedAt` and `deletedBy` to `Issue` and `User`.
-- [ ] `DELETE` endpoints set `deletedAt` instead of removing.
-- [ ] Restore endpoint (admin-only) clears `deletedAt`.
-- [ ] Cron: hard-delete rows where `deletedAt < now - 30 days`. (Same `setInterval` pattern used for drafts expiry.)
+- [x] Add `deletedAt` and `deletedBy` to `Issue` and `User`.
+- [x] `DELETE` endpoints set `deletedAt` instead of removing.
+- [x] Restore endpoint (admin-only) clears `deletedAt`.
+- [x] Cron: hard-delete rows where `deletedAt < now - 30 days`. (Same `setInterval` pattern used for drafts expiry.)
 - **Dependencies:** Feature **I** (the delete and restore events must be audited).
 - **Effort:** ~1 day.
 
@@ -290,6 +290,7 @@
 
 > One line per change. Newest at the top. Format: `YYYY-MM-DD — what changed and why`.
 
+- 2026-09-13 — Completed Feature J (Soft-delete). Implemented soft-deletion for issues/users, restoration endpoints, and a 30-day hard-delete cleanup job.
 - 2026-09-06 — Completed Tier 4 (Real-time + Social).
   - Implemented threaded community discussions (comments) with recursive rendering and admin moderation.
   - Integrated Server-Sent Events (SSE) for real-time notifications of new reports, comments, and status changes.

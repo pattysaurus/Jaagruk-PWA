@@ -76,10 +76,11 @@ router.get('/audit', async (req, res, next) => {
 // including flagged content and posts by banned authors.
 router.get('/issues', async (req, res, next) => {
   try {
-    const { department, pendingResolution } = req.query;
+    const { department, pendingResolution, includeDeleted } = req.query;
     const query = {};
     if (department) query.department = department;
     if (pendingResolution === 'true') query.pendingResolution = true;
+    if (includeDeleted !== 'true') query.deletedAt = null;
 
     const issues = await Issue.find(query).sort({ createdAt: -1 }).lean();
     const shaped = issues.map((doc) => {
@@ -151,44 +152,64 @@ router.patch('/issues/:id/status', async (req, res, next) => {
   }
 });
 
-// DELETE /api/admin/issues/:id — hard delete + best-effort S3 cleanup.
-// S3 failure is logged but doesn't fail the request — the DB doc is the
-// source of truth and we don't want a flaky CDN to block moderation.
+// DELETE /api/admin/issues/:id — soft delete.
+// S3 images are preserved until hard-delete cron cleans them up.
 router.delete('/issues/:id', async (req, res, next) => {
   try {
-    const issue = await Issue.findById(req.params.id);
+    const issue = await Issue.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          deletedAt: new Date(),
+          deletedBy: req.user._id,
+        },
+      },
+      { new: true }
+    );
     if (!issue) {
       return res.status(404).json({ code: 'not_found', message: 'Issue not found' });
     }
 
-    const imageKey = issue.imageKey;
-    await Issue.deleteOne({ _id: issue._id });
-
     await recordAudit({
       actorId: req.user._id,
-      action: 'delete_issue',
+      action: 'soft_delete_issue',
       targetType: 'Issue',
       targetId: issue._id,
     });
 
-    if (imageKey) {
-      try {
-        await deleteImage(imageKey);
-      } catch (s3Err) {
-        // eslint-disable-next-line no-console
-        console.error(
-          '[jaagruk] S3 cleanup failed for deleted issue',
-          issue._id.toString(),
-          'key:',
-          imageKey,
-          'error:',
-          s3Err.message
-        );
-      }
+    log('admin', req.user.username, 'soft-deleted issue', issue._id.toString());
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/issues/:id/restore — restore a soft-deleted issue.
+router.post('/issues/:id/restore', async (req, res, next) => {
+  try {
+    const issue = await Issue.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          deletedAt: null,
+          deletedBy: null,
+        },
+      },
+      { new: true }
+    );
+    if (!issue) {
+      return res.status(404).json({ code: 'not_found', message: 'Issue not found' });
     }
 
-    log('admin', req.user.username, 'deleted issue', issue._id.toString());
-    res.status(204).end();
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'restore_issue',
+      targetType: 'Issue',
+      targetId: issue._id,
+    });
+
+    log('admin', req.user.username, 'restored issue', issue._id.toString());
+    res.json(toApi(issue));
   } catch (err) {
     next(err);
   }
@@ -273,6 +294,68 @@ router.get('/users', async (_req, res, next) => {
       };
     });
     res.json(shaped);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/admin/users/:id — soft delete a user.
+router.delete('/users/:id', async (req, res, next) => {
+  try {
+    const target = await User.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          deletedAt: new Date(),
+          deletedBy: req.user._id,
+        },
+      },
+      { new: true }
+    );
+    if (!target) {
+      return res.status(404).json({ code: 'not_found', message: 'User not found' });
+    }
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'soft_delete_user',
+      targetType: 'User',
+      targetId: target._id,
+    });
+
+    log('admin', req.user.username, 'soft-deleted user', target.username);
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/users/:id/restore — restore a soft-deleted user.
+router.post('/users/:id/restore', async (req, res, next) => {
+  try {
+    const target = await User.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          deletedAt: null,
+          deletedBy: null,
+        },
+      },
+      { new: true }
+    );
+    if (!target) {
+      return res.status(404).json({ code: 'not_found', message: 'User not found' });
+    }
+
+    await recordAudit({
+      actorId: req.user._id,
+      action: 'restore_user',
+      targetType: 'User',
+      targetId: target._id,
+    });
+
+    log('admin', req.user.username, 'restored user', target.username);
+    res.json(User.buildPublic(target));
   } catch (err) {
     next(err);
   }

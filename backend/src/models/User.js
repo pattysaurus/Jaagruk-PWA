@@ -62,6 +62,8 @@ const UserSchema = new Schema(
     bannedAt: { type: Date, default: null },
     bannedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     bannedReason: { type: String, default: null, maxlength: 500 },
+    deletedAt: { type: Date, default: null, index: true },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
 );

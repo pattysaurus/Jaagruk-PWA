@@ -82,6 +82,8 @@ const IssueSchema = new Schema(
     pendingModeration: { type: Boolean, default: false, index: true },
     pendingResolution: { type: Boolean, default: false, index: true },
     archived: { type: Boolean, default: false, index: true },
+    deletedAt: { type: Date, default: null, index: true },
+    deletedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     department: { type: String, index: true }, // Responsible authority (Feature M)
 
     // Free-form metadata from the client (category, address, locality,
