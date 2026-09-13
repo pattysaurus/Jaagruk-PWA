@@ -164,6 +164,7 @@ backend/src/
 - `Issue.status` is a top-level indexed enum (`Pending Verification` / `Escalated to Ministry` / `Resolved`). For legacy docs that still have `extra.status`, the `toApi()` shaper keeps reading `extra.status` as a fallback. Run `scripts/migrateStatusField.js` once after deploying Phase 2 if you're upgrading from Phase 1.
 - `Issue.extra` is `Schema.Types.Mixed` — a free-form bag for frontend-only fields (category, address, locality, userWhoReported). The validator middleware whitelists which keys it accepts. `status` is NOT in `extra` anymore.
 - `Issue.userId` is required and indexed; upvotes dedupe by `userId`, not by IP/UA hash.
+- `Issue.deletedAt` and `Issue.deletedBy` are used for soft-deletion; items are permanently removed by a background job in `jobProcessor.js` after 30 days.
 - `User.passwordHash` has `select: false` — opt in with `.select('+passwordHash')` only when comparing.
 - `User.isBanned` is checked at login AND in `requireAuth`, so a JWT can't outlive a ban.
 - `User.buildPublic(user)` strips `passwordHash` and `bannedBy` (internal audit detail). Use it on every response that ships a user.
