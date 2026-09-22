@@ -102,8 +102,16 @@ router.post(
 // GET /api/issues — public (read-only feed).
 router.get('/', async (req, res, next) => {
   try {
-    const { near } = req.query;
+    const { near, q } = req.query;
     let query = { archived: { $ne: true }, deletedAt: null };
+    let sort = { createdAt: -1 };
+    let projection = {};
+
+    if (q) {
+      query.$text = { $search: q };
+      projection = { score: { $meta: 'textScore' } };
+      sort = { score: { $meta: 'textScore' } };
+    }
 
     if (near) {
       const [lng, lat] = near.split(',').map(Number);
@@ -121,7 +129,7 @@ router.get('/', async (req, res, next) => {
       };
     }
 
-    const issues = await Issue.find(query).sort({ createdAt: -1 }).lean();
+    const issues = await Issue.find(query, projection).sort(sort).lean();
 
     const shaped = await Promise.all(issues.map(async (doc) => {
       const [lng, lat] = doc.location?.coordinates ?? [];

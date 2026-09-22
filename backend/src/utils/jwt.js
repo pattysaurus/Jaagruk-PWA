@@ -1,14 +1,13 @@
 import jwt from 'jsonwebtoken';
 import { error as logError } from './logger.js';
 
-const TOKEN_TTL = '7d';
+const ACCESS_TOKEN_TTL = '15m';
+const REFRESH_TOKEN_TTL = '7d';
 
 /**
- * Sign a JWT for a user. Payload intentionally minimal — the client fetches
- * the full user doc via /api/auth/me on page load. Embedding the role keeps
- * the admin middleware simple (no DB round-trip just to check role).
+ * Sign a short-lived Access Token for a user.
  */
-export function signToken(user) {
+export function signAccessToken(user) {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     throw new Error(
@@ -22,8 +21,34 @@ export function signToken(user) {
       role: user.role,
     },
     secret,
-    { expiresIn: TOKEN_TTL }
+    { expiresIn: ACCESS_TOKEN_TTL }
   );
+}
+
+/**
+ * Sign a long-lived Refresh Token for a user.
+ */
+export function signRefreshToken(user) {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    throw new Error(
+      'JWT_SECRET is not set. Copy backend/.env.example to backend/.env and configure it.'
+    );
+  }
+  return jwt.sign(
+    {
+      sub: user._id?.toString() || user.id,
+    },
+    secret,
+    { expiresIn: REFRESH_TOKEN_TTL }
+  );
+}
+
+/**
+ * @deprecated Use signAccessToken instead.
+ */
+export function signToken(user) {
+  return signAccessToken(user);
 }
 
 /**

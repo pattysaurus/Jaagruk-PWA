@@ -1,10 +1,14 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { User, AGE_BRACKETS, LOCALITIES } from '../models/User.js';
-import { signToken } from '../utils/jwt.js';
+import { signAccessToken, signRefreshToken } from '../utils/jwt.js';
 import { requireAuth } from '../middleware/auth.js';
 import { loginLimiter } from '../middleware/rateLimit.js';
 import { log } from '../utils/logger.js';
+import RefreshToken from '../models/RefreshToken.js';
+import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
+import { sendVerificationEmail, sendResetPasswordEmail } from '../services/emailService.js';
 
 const router = Router();
 
@@ -20,12 +24,18 @@ const USERNAME_RE = /^[a-zA-Z0-9_]{3,30}$/;
 // script only — we don't expose role on this endpoint.
 router.post('/signup', loginLimiter, async (req, res, next) => {
   try {
-    const { username, password, ageBracket, locality } = req.body || {};
+    const { username, password, email, ageBracket, locality } = req.body || {};
 
     if (!username || typeof username !== 'string' || !USERNAME_RE.test(username)) {
       return res.status(400).json({
         code: 'validation_error',
         message: 'username must be 3-30 chars, letters/numbers/underscore only',
+      });
+    }
+    if (!email || typeof email !== 'string' || !/^\S+@\S+\.\S+$/.test(email)) {
+      return res.status(400).json({
+        code: 'validation_error',
+        message: 'a valid email address is required',
       });
     }
     if (!password || typeof password !== 'string' || password.length < 8) {
@@ -48,31 +58,49 @@ router.post('/signup', loginLimiter, async (req, res, next) => {
     }
 
     const normalizedUsername = username.toLowerCase().trim();
+    const normalizedEmail = email.toLowerCase().trim();
 
-    const existing = await User.findOne({ username: normalizedUsername });
-    if (existing) {
-      // Same message as "wrong password" elsewhere — don't leak whether the
-      // username is taken via a different error code.
+    const existingUser = await User.findOne({
+      $or: [{ username: normalizedUsername }, { email: normalizedEmail }],
+    });
+    if (existingUser) {
       return res.status(409).json({
         code: 'duplicate',
-        message: 'Unable to create account',
+        message: 'Username or email already in use',
       });
     }
 
     const passwordHash = await bcrypt.hash(password, BCRYPT_COST);
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+
     const user = await User.create({
       username: normalizedUsername,
+      email: normalizedEmail,
       passwordHash,
       role: 'citizen',
       ageBracket,
       locality,
+      verificationToken,
     });
 
-    const token = signToken(user);
+    const accessToken = signAccessToken(user);
+    const refreshToken = signRefreshToken(user);
+
+    await RefreshToken.create({
+      userId: user._id,
+      token: refreshToken,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+
+    await sendVerificationEmail(user, verificationToken);
+
     log('user signed up', user.username);
-    res.status(201).json({ token, user: User.buildPublic(user) });
+    res.status(201).json({
+      accessToken,
+      refreshToken,
+      user: User.buildPublic(user),
+    });
   } catch (err) {
-    // Mongo duplicate-key error (race condition on unique username)
     if (err?.code === 11000) {
       return res.status(409).json({
         code: 'duplicate',
@@ -128,9 +156,21 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       });
     }
 
-    const token = signToken(user);
+    const accessToken = signAccessToken(user);
+    const refreshToken = signRefreshToken(user);
+
+    await RefreshToken.create({
+      userId: user._id,
+      token: refreshToken,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+
     log('user logged in', user.username, '(role:', user.role + ')');
-    res.json({ token, user: User.buildPublic(user) });
+    res.json({
+      accessToken,
+      refreshToken,
+      user: User.buildPublic(user),
+    });
   } catch (err) {
     next(err);
   }
@@ -140,6 +180,173 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 // from a stored JWT. Returns the same { user } shape as signup/login.
 router.get('/me', requireAuth, async (req, res) => {
   res.json({ user: User.buildPublic(req.user) });
+});
+
+router.get('/verify-email', async (req, res, next) => {
+  try {
+    const { token } = req.query;
+    if (!token) {
+      return res.status(400).json({
+        code: 'validation_error',
+        message: 'Verification token is required',
+      });
+    }
+
+    const user = await User.findOne({ verificationToken: token });
+    if (!user) {
+      return res.status(400).json({
+        code: 'invalid_token',
+        message: 'Invalid or expired verification token',
+      });
+    }
+
+    user.isVerified = true;
+    user.verificationToken = null;
+    await user.save();
+
+    res.json({
+      message: 'Email verified successfully',
+      user: User.buildPublic(user),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/refresh', async (req, res, next) => {
+  try {
+    const { refreshToken } = req.body || {};
+
+    if (!refreshToken) {
+      return res.status(400).json({
+        code: 'validation_error',
+        message: 'Refresh token is required',
+      });
+    }
+
+    const storedToken = await RefreshToken.findOne({ token: refreshToken });
+
+    if (!storedToken) {
+      return res.status(401).json({
+        code: 'token_invalid',
+        message: 'Invalid refresh token',
+      });
+    }
+
+    // Security Check: Reuse Detection
+    if (storedToken.revoked || storedToken.replacedByToken) {
+      log('SECURITY ALERT: Refresh token reuse detected for user', storedToken.userId);
+      await RefreshToken.deleteMany({ userId: storedToken.userId });
+      return res.status(401).json({
+        code: 'token_reuse_detected',
+        message: 'Session has been compromised. Please log in again.',
+      });
+    }
+
+    if (storedToken.expiresAt < new Date()) {
+      return res.status(401).json({
+        code: 'token_expired',
+        message: 'Refresh token expired',
+      });
+    }
+
+    // Rotate tokens
+    const user = await User.findById(storedToken.userId);
+    if (!user) {
+      return res.status(401).json({
+        code: 'user_not_found',
+        message: 'User no longer exists',
+      });
+    }
+
+    const newAccessToken = signAccessToken(user);
+    const newRefreshToken = signRefreshToken(user);
+
+    // Update current token to marked as revoked and link to new one
+    storedToken.revoked = true;
+    storedToken.replacedByToken = newRefreshToken;
+    await storedToken.save();
+
+    // Save new refresh token
+    await RefreshToken.create({
+      userId: user._id,
+      token: newRefreshToken,
+      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+    });
+
+    res.json({
+      accessToken: newAccessToken,
+      refreshToken: newRefreshToken,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/forgot-password', loginLimiter, async (req, res, next) => {
+  try {
+    const { email } = req.body || {};
+    if (!email || typeof email !== 'string') {
+      return res.status(400).json({
+        code: 'validation_error',
+        message: 'Email is required',
+      });
+    }
+
+    const normalizedEmail = email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail });
+
+    // Always return 200 to prevent email enumeration
+    if (user) {
+      const token = crypto.randomBytes(32).toString('hex');
+      user.resetPasswordToken = token;
+      user.resetPasswordExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+      await user.save();
+
+      await sendResetPasswordEmail(user, token);
+      log('password reset requested', user.username);
+    }
+
+    res.json({
+      message: 'If an account with that email exists, a reset link has been sent.',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reset-password', async (req, res, next) => {
+  try {
+    const { token, newPassword } = req.body || {};
+    if (!token || !newPassword || newPassword.length < 8) {
+      return res.status(400).json({
+        code: 'validation_error',
+        message: 'Token and a valid new password (8+ chars) are required',
+      });
+    }
+
+    const user = await User.findOne({
+      resetPasswordToken: token,
+      resetPasswordExpires: { $gt: new Date() },
+    });
+
+    if (!user) {
+      return res.status(400).json({
+        code: 'invalid_token',
+        message: 'Invalid or expired reset token',
+      });
+    }
+
+    user.passwordHash = await bcrypt.hash(newPassword, BCRYPT_COST);
+    user.resetPasswordToken = null;
+    user.resetPasswordExpires = null;
+    await user.save();
+
+    log('password reset completed', user.username);
+    res.json({ message: 'Password has been reset successfully' });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Cap avatar payload to ~500KB of base64 (~375KB binary). The frontend

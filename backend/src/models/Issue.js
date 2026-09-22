@@ -98,6 +98,8 @@ const IssueSchema = new Schema(
 // Geo index for the future map view (`$near` queries).
 IssueSchema.index({ location: '2dsphere' });
 IssueSchema.index({ createdAt: -1 });
+// Text index for global search across title and description.
+IssueSchema.index({ title: 'text', description: 'text' });
 // Compound index for the admin dashboard's "pending first" sort.
 IssueSchema.index({ pendingModeration: -1, createdAt: -1 });
 

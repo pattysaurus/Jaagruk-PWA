@@ -54,6 +54,17 @@ const UserSchema = new Schema(
     },
     bio: { type: String, default: '', maxlength: 200 },
     avatar: { type: String, default: null }, // base64 dataURL
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      trim: true,
+      lowercase: true,
+    },
+    isVerified: { type: Boolean, default: false },
+    verificationToken: { type: String, default: null },
+    resetPasswordToken: { type: String, default: null },
+    resetPasswordExpires: { type: Date, default: null },
 
     // Moderation state. Set by admins via PATCH /api/admin/users/:id/ban.
     // Banned users are blocked at login and at requireAuth so an existing
@@ -88,11 +99,13 @@ UserSchema.statics.buildPublic = function buildPublic(user) {
   return {
     id: rest._id?.toString(),
     username: rest.username,
+    email: rest.email,
     role: rest.role,
     ageBracket: rest.ageBracket,
     locality: rest.locality,
     bio: rest.bio || '',
     avatar: rest.avatar || null,
+    isVerified: !!rest.isVerified,
     isBanned: !!rest.isBanned,
     bannedAt: rest.bannedAt || null,
     bannedReason: rest.bannedReason || null,
