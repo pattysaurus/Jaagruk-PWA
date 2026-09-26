@@ -95,9 +95,15 @@ router.post('/signup', loginLimiter, async (req, res, next) => {
     await sendVerificationEmail(user, verificationToken);
 
     log('user signed up', user.username);
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
     res.status(201).json({
       accessToken,
-      refreshToken,
       user: User.buildPublic(user),
     });
   } catch (err) {
@@ -166,13 +172,28 @@ router.post('/login', loginLimiter, async (req, res, next) => {
     });
 
     log('user logged in', user.username, '(role:', user.role + ')');
+    res.cookie('refreshToken', refreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
     res.json({
       accessToken,
-      refreshToken,
       user: User.buildPublic(user),
     });
   } catch (err) {
     next(err);
+  }
+});
+
+router.post('/logout', requireAuth, async (req, res) => {
+  try {
+    res.clearCookie('refreshToken');
+    res.status(204).end();
+  } catch (err) {
+    res.status(500).json({ code: 'server_error', message: 'Logout failed' });
   }
 });
 
@@ -215,7 +236,7 @@ router.get('/verify-email', async (req, res, next) => {
 
 router.post('/refresh', async (req, res, next) => {
   try {
-    const { refreshToken } = req.body || {};
+    const refreshToken = req.cookies.refreshToken;
 
     if (!refreshToken) {
       return res.status(400).json({
@@ -274,9 +295,15 @@ router.post('/refresh', async (req, res, next) => {
       expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
     });
 
+    res.cookie('refreshToken', newRefreshToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'Strict',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
     res.json({
       accessToken: newAccessToken,
-      refreshToken: newRefreshToken,
     });
   } catch (err) {
     next(err);

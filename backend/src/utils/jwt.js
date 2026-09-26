@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { error as logError } from './logger.js';
 
-const ACCESS_TOKEN_TTL = '15m';
+const ACCESS_TOKEN_TTL = '1h';
 const REFRESH_TOKEN_TTL = '7d';
 
 /**

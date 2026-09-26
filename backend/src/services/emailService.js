@@ -1,36 +1,24 @@
-const { SESClient, SendEmailCommand } = require('@aws-sdk/client-ses');
-const { log } = '../utils/logger.js';
+const { Resend } = require('resend');
+const { log } = require('../utils/logger.js');
 
-const sesClient = new SESClient({
-  region: process.env.AWS_SES_REGION || 'us-east-1',
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  },
-});
+const resend = new Resend(process.env.RESEND_API_KEY);
 
 /**
- * Generic wrapper to send an email via AWS SES.
+ * Generic wrapper to send an email via Resend.
  */
 async function sendEmail({ to, subject, body, isHtml = false }) {
-  const params = {
-    Source: process.env.AWS_SES_SENDER_EMAIL,
-    Destination: { ToAddresses: [to] },
-    Message: {
-      Subject: { Data: subject },
-      Body: {
-        [isHtml ? 'Html' : 'Text']: { Data: body },
-      },
-    },
-  };
-
   try {
-    const command = new SendEmailCommand(params);
-    await sesClient.send(command);
+    await resend.emails.send({
+      from: process.env.RESEND_SENDER_EMAIL || 'onboarding@resend.dev',
+      to: [to],
+      subject: subject,
+      text: isHtml ? undefined : body,
+      html: isHtml ? body : undefined,
+    });
     return { success: true };
   } catch (err) {
-    console.error('[jaagruk] SES Email Error:', err);
-    throw new Error('Failed to send email via SES');
+    log('Email Error:', err);
+    throw new Error('Failed to send email via Resend');
   }
 }
 

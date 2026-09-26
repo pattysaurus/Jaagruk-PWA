@@ -8,7 +8,8 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
-    "lint": "eslint src --ext js"
+    "lint": "eslint src --ext js",
+    "test": "jest"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.540.0",
@@ -26,9 +27,18 @@
     "mongoose": "^8.5.0",
     "morgan": "^1.10.0",
     "multer": "^2.0.0",
+    "resend": "^6.30.0",
     "sharp": "^0.35.4"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "@babel/core": "^8.0.6",
+    "@babel/preset-env": "^8.0.6",
+    "babel-jest": "^30.5.2",
+    "jest": "^30.5.2",
+    "mongodb-memory-server": "^11.3.0",
+    "supertest": "^7.3.0"
   }
 }

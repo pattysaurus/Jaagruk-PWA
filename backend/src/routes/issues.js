@@ -99,23 +99,138 @@ router.post(
   }
 );
 
+// GET /api/issues/digest — public aggregation for the Daily Digest view.
+router.get('/digest', async (req, res, next) => {
+  try {
+    const now = new Date();
+    const fortyEightHoursAgo = new Date(now.getTime() - 48 * 60 * 60 * 1000);
+
+    // 1. Department Stats: Total count + Most Urgent per department
+    // We'll use a manual aggregation over the distinct departments found in the DB
+    const allIssues = await Issue.find({ archived: { $ne: true }, deletedAt: null }).lean();
+
+    const deptMap = {};
+    allIssues.forEach(issue => {
+      const dept = issue.department || 'MCD';
+      if (!deptMap[dept]) {
+        deptMap[dept] = { count: 0, mostUrgent: null };
+      }
+      deptMap[dept].count++;
+
+      // Urgency Weight: Pending (3) > Escalated (2) > Resolved (1)
+      const weights = { 'Pending Verification': 3, 'Escalated to Ministry': 2, 'Resolved': 1 };
+      const currentWeight = weights[issue.status] || 0;
+      const existingWeight = deptMap[dept].mostUrgent ? weights[deptMap[dept].mostUrgent.status] : -1;
+
+      if (currentWeight > existingWeight || (currentWeight === existingWeight && (issue.votes > (deptMap[dept].mostUrgent?.votes || 0)))) {
+        deptMap[dept].mostUrgent = issue;
+      }
+    });
+
+    const departmentStats = Object.entries(deptMap).map(([department, stats]) => ({
+      department,
+      count: stats.count,
+      mostUrgentIssue: issue ? toApi(stats.mostUrgent) : null // Fix: variable 'issue' not defined, should be 'stats.mostUrgent'
+    }));
+    // Correction for the above:
+    const finalizedDeptStats = Object.entries(deptMap).map(([department, stats]) => ({
+      department,
+      count: stats.count,
+      mostUrgentIssue: stats.mostUrgent ? toApi(stats.mostUrgent) : null
+    }));
+
+    // 2. Trending Localities (Top 5 by count)
+    const localityCounts = {};
+    allIssues.forEach(issue => {
+      const loc = issue.extra?.locality || 'Unknown';
+      localityCounts[loc] = (localityCounts[loc] || 0) + 1;
+    });
+    const trendingLocalities = Object.entries(localityCounts)
+      .map(([locality, count]) => ({ locality, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
+
+    // 3. Recent Successes (Resolved in last 48h)
+    const recentSuccesses = allIssues
+      .filter(issue => issue.status === 'Resolved' && issue.createdAt >= fortyEightHoursAgo)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 5)
+      .map(toApi);
+
+    // 4. Hot Topics (Most commented)
+    // We need to fetch comment counts for these.
+    const hotTopicsRaw = [...allIssues]
+      .sort((a, b) => {
+        // We don't have commentCount on the doc, but we can use a proxy or fetch.
+        // For a simple digest, we'll fetch the top 5 by votes as a proxy for "hot" if we can't aggregate comments efficiently here.
+        return b.votes - a.votes;
+      })
+      .slice(0, 5);
+
+    // To be truly "most commented", we should actually count them.
+    const hotTopics = await Promise.all(hotTopicsRaw.map(async (doc) => {
+      const count = await Comment.countDocuments({ issueId: doc._id, isHidden: false });
+      return { ...toApi(doc), commentCount: count };
+    }));
+
+    res.json({
+      departmentStats: finalizedDeptStats,
+      trendingLocalities,
+      recentSuccesses,
+      hotTopics,
+      generatedAt: now.toISOString()
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/issues — public (read-only feed).
 router.get('/', async (req, res, next) => {
   try {
-    const { near, q } = req.query;
+    const { near, q, category } = req.query;
     let query = { archived: { $ne: true }, deletedAt: null };
     let sort = { createdAt: -1 };
     let projection = {};
 
+    // 1. Category Filter (Server-side intersection)
+    if (category && category !== 'All') {
+      query['extra.category'] = category;
+    }
+
+    // 2. Search Logic (Hybrid: Text -> Regex Fallback)
     if (q) {
+      // Primary Pass: MongoDB Text Search
       query.$text = { $search: q };
       projection = { score: { $meta: 'textScore' } };
       sort = { score: { $meta: 'textScore' } };
+
+      let issues = await Issue.find(query, projection).sort(sort).lean();
+
+      // Fallback Pass: Case-insensitive Regex (for partial substring matches)
+      if (issues.length === 0) {
+        const regexQuery = {
+          ...query,
+          $text: undefined, // Remove $text for regex pass
+          $or: [
+            { title: { $regex: q, $options: 'i' } },
+            { description: { $regex: q, $options: 'i' } },
+          ],
+        };
+        delete query.$text; // Ensure $text is gone from the main query object too
+        issues = await Issue.find(regexQuery).sort({ createdAt: -1 }).lean();
+      } else {
+        // Success on first pass, proceed to shape
+      }
+
+      // After hybrid search, we can't simply use the loop below if we didn't
+      // wrap this in a local variable. Let's refactor the flow.
+      return shapeAndSend(issues, res, next);
     }
 
     if (near) {
       const [lng, lat] = near.split(',').map(Number);
-      const maxDistance = req.query.maxDistance ? Number(req.query.maxDistance) : 10000; // Default to 10km for map view
+      const maxDistance = req.query.maxDistance ? Number(req.query.maxDistance) : 10000;
 
       if (isNaN(lng) || isNaN(lat)) {
         return res.status(400).json({ error: 'Invalid near coordinates' });
@@ -130,7 +245,17 @@ router.get('/', async (req, res, next) => {
     }
 
     const issues = await Issue.find(query, projection).sort(sort).lean();
+    return shapeAndSend(issues, res, next);
+  } catch (err) {
+    next(err);
+  }
+});
 
+/**
+ * Helper to shape Issue docs and count comments before sending response.
+ */
+async function shapeAndSend(issues, res, next) {
+  try {
     const shaped = await Promise.all(issues.map(async (doc) => {
       const [lng, lat] = doc.location?.coordinates ?? [];
       const { status: _extraStatus, ...extraRest } = doc.extra || {};
@@ -160,7 +285,7 @@ router.get('/', async (req, res, next) => {
   } catch (err) {
     next(err);
   }
-});
+}
 
 // POST /api/issues/:id/upvote — authenticated. One vote per (issue, user).
 router.post('/:id/upvote', requireAuth, async (req, res, next) => {

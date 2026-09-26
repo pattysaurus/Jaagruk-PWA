@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import cookieParser from 'cookie-parser';
 import { startJobProcessor } from './services/jobProcessor.js';
 import { emitEvent, onEvent } from './utils/eventBus.js';
 
@@ -43,11 +44,12 @@ app.use(
 app.use(
   cors({
     origin: FRONTEND_ORIGIN,
-    credentials: false,
+    credentials: true,
   })
 );
 
 app.use(morgan(process.env.NODE_ENV === 'production' ? 'combined' : 'dev'));
+app.use(cookieParser());
 
 // JSON for non-multipart routes (upvote, health). Multipart routes use multer.
 app.use(express.json({ limit: '100kb' }));
