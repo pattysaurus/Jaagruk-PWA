@@ -1313,22 +1313,24 @@ const MainApp = () => {
           </div>
         )}
 
-        {/* ===== TWO-COLUMN LAYOUT (78% main / 22% sidebar) ===== */}
+        {/* ===== RESPONSIVE LAYOUT (Stacks on mobile, 2-column on desktop) ===== */}
         {activePage !== 'map' && (
         <div style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr 280px',
+          display: 'flex',
+          flexDirection: 'column',
           gap: '24px',
           padding: '28px',
           maxWidth: '1600px',
           margin: '0 auto',
-          alignItems: 'start'
+          alignItems: 'start',
+          width: '100%',
+          boxSizing: 'border-box'
         }}>
 
           {/* ============================================================
               COLUMN 1 — MAIN FLUID WORKSPACE
           ============================================================ */}
-          <div style={{ minWidth: 0, overflow: 'auto' }}>
+          <div style={{ width: '100%', minWidth: 0, overflow: 'auto' }}>
 
             {/* ===== DIGEST PAGE ===== */}
             {activePage === 'digest' && (
