@@ -61,15 +61,17 @@ const DigestView = ({ setSelectedIssueId }) => {
 
   return (
     <div style={{
-      display: 'grid',
-      gridTemplateColumns: '1fr 300px',
+      display: 'flex',
+      flexDirection: 'column',
       gap: '24px',
       maxWidth: '1400px',
       margin: '0 auto',
-      padding: '0 20px'
+      padding: '0 20px',
+      width: '100%',
+      boxSizing: 'border-box'
     }}>
       {/* MAIN COLUMN */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', flex: 1 }}>
 
         {/* Masthead */}
         <div style={{
@@ -79,13 +81,14 @@ const DigestView = ({ setSelectedIssueId }) => {
           textAlign: 'center'
         }}>
           <h1 style={{
-            fontSize: '48px',
+            fontSize: 'clamp(32px, 8vw, 48px)',
             fontWeight: '900',
             margin: 0,
             color: '#f8fafc',
             textTransform: 'uppercase',
             letterSpacing: '-2px',
-            fontFamily: 'serif'
+            fontFamily: 'serif',
+            textAlign: 'center'
           }}>
             JAAGRUK DAILY
           </h1>
