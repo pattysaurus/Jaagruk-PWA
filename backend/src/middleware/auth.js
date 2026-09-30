@@ -42,31 +42,6 @@ export async function requireAuth(req, res, next) {
     // The next request after admin issues a ban is the first one to fail.
     // We use 403 (not 401) because the caller IS authenticated — they're
     // just not authorized anymore.
-export async function requireAuth(req, res, next) {
-  const token = extractBearer(req.headers.authorization);
-  if (!token) {
-    return res.status(401).json({
-      code: 'auth_required',
-      message: 'Authentication required',
-    });
-  }
-
-  let payload;
-  try {
-    payload = verifyToken(token);
-  } catch (err) {
-    return res.status(401).json({ code: err.code || 'token_invalid', message: err.message });
-  }
-
-  try {
-    const user = await User.findById(payload.sub);
-    if (!user) {
-      return res.status(401).json({
-        code: 'auth_required',
-        message: 'Authentication required',
-      });
-    }
-
     if (user.isBanned) {
       return res.status(403).json({
         code: 'account_banned',

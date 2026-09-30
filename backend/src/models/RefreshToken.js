@@ -1,4 +1,4 @@
-const mongoose = require('mongoose');
+import mongoose from 'mongoose';
 const { Schema } = mongoose;
 
 const RefreshTokenSchema = new Schema({
@@ -31,4 +31,4 @@ const RefreshTokenSchema = new Schema({
   }
 });
 
-module.exports = mongoose.model('RefreshToken', RefreshTokenSchema);
+export default mongoose.model('RefreshToken', RefreshTokenSchema);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveDraft } from '../lib/draftStore';
+import { queueReport } from '../lib/offlineQueue';
 
 function getCurrentPosition() {
   return new Promise((resolve, reject) => {
@@ -125,6 +126,19 @@ export default function CaptureCamera({ onClose, onReport, onToast }) {
     setValidationWarning('');
 
     try {
+      if (!navigator.onLine) {
+        // Queue locally using IndexedDB when offline
+        await queueReport({
+          photos,
+          ...location,
+          createdAt: new Date().toISOString(),
+        });
+        onToast?.('Offline: Report queued for upload when connection is restored.');
+        stopStream(streamRef.current);
+        onClose();
+        return;
+      }
+
       const draft = await saveDraft({
         photos,
         ...location,

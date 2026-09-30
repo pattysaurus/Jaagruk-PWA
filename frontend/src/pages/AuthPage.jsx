@@ -16,6 +16,7 @@ export function AuthPage() {
   const [mode, setMode] = useState('signup'); // 'signup' | 'signin'
   const [form, setForm] = useState({
     username: '',
+    email: '',
     password: '',
     confirmPassword: '',
     ageBracket: '',
@@ -50,6 +51,10 @@ export function AuthPage() {
     }
 
     if (mode === 'signup') {
+      if (!form.email || !/^\S+@\S+\.\S+$/.test(form.email)) {
+        setError('A valid email address is required');
+        return;
+      }
       if (form.password !== form.confirmPassword) {
         setError('Passwords do not match');
         return;
@@ -69,6 +74,7 @@ export function AuthPage() {
       if (mode === 'signup') {
         await signup({
           username: form.username,
+          email: form.email,
           password: form.password,
           ageBracket: form.ageBracket,
           locality: form.locality,
@@ -175,6 +181,22 @@ export function AuthPage() {
             />
           </div>
 
+          {mode === 'signup' && (
+            <div style={{ marginBottom: '16px' }}>
+              <label style={{ display: 'block', color: '#f8fafc', marginBottom: '8px', fontSize: '13px', fontWeight: '500' }}>
+                Email Address
+              </label>
+              <input
+                type="email"
+                value={form.email}
+                onChange={update('email')}
+                placeholder="name@example.com"
+                style={inputStyle}
+                autoComplete="email"
+              />
+            </div>
+          )}
+
           <div style={{ marginBottom: '16px' }}>
             <label style={{ display: 'block', color: '#f8fafc', marginBottom: '8px', fontSize: '13px', fontWeight: '500' }}>
               Password
@@ -271,6 +293,14 @@ export function AuthPage() {
           >
             {submitting ? 'Please wait…' : (mode === 'signup' ? 'Register & Sign In' : 'Sign In')}
           </button>
+
+          {mode === 'signin' && (
+            <div style={{ textAlign: 'center', marginTop: '12px' }}>
+              <Link to="/forgot-password" style={{ color: '#94a3b8', fontSize: '13px', textDecoration: 'none' }}>
+                Forgot password?
+              </Link>
+            </div>
+          )}
         </form>
 
         <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '13px', color: '#94a3b8' }}>

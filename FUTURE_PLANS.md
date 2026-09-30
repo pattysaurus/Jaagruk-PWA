@@ -29,8 +29,8 @@
 **Tier 2 — Complete the moderation pipeline:** **I → E → L** [x]
 **Tier 3 — Surface the work to humans:** **M → B → N** [x]
 **Tier 4 — Real-time + social:** **H → G** [x]
-**Tier 5 — Polish + infra:** **J → refresh-token → forgot-password → search → service worker**
-**Tier 6 — Payoff + quality:** **digest → tests + ESLint**
+**Tier 5 — Polish + infra:** **J → [x] refresh-token → [x] forgot-password → [x] search → [x] service worker**
+**Tier 6 — Payoff + quality:** **[x] digest → tests + ESLint**
 
 ---
 
@@ -168,13 +168,13 @@
 - **Effort:** ~1 day.
 
 #### Refresh-token rotation
-- [ ] Shorten JWT TTL to 1 h, add a refresh endpoint.
+- [x] Shorten JWT TTL to 1 h, add a refresh endpoint.
 - **Why now:** Drafts (Feature **K**) rely on the user being logged in across hours. With drafts shipped, we can safely shorten JWT without breaking the in-flight draft flow.
 - **Dependencies:** none new.
 - **Effort:** ~½ day.
 
 #### Forgot-password / email verification
-- [ ] Needs an email provider decision (SES? Resend?). Surface this as a sign-off request before picking a vendor.
+- [x] Needs an email provider decision (SES? Resend?). Surface this as a sign-off request before picking a vendor.
 - **Dependencies:** chosen provider + a transactional email template.
 - **Effort:** ~½ day (after vendor picked).
 
@@ -290,7 +290,11 @@
 
 > One line per change. Newest at the top. Format: `YYYY-MM-DD — what changed and why`.
 
-- 2026-09-13 — Completed Feature J (Soft-delete). Implemented soft-deletion for issues/users, restoration endpoints, and a 30-day hard-delete cleanup job.
+- 2026-09-26 — Implemented Newspaper-style Today's Digest view. Created a new backend aggregation endpoint `/api/issues/digest` and a dedicated frontend `DigestView` component with a multi-column "civic intelligence" layout.
+- 2026-09-26 — Implemented Service Worker and Offline Support. Integrated `vite-plugin-pwa` for App Shell caching, added a connectivity awareness banner, and implemented an IndexedDB-based offline queue for Quick-capture reports to prevent data loss in low-connectivity zones.
+- 2026-09-26 — Completed Forgot-password and Email Verification. Migrated email transport from AWS SES to Resend, implemented full token-based password reset flow, and registered the corresponding frontend routes.
+- 2026-09-26 — Completed Refresh-token rotation hardening. Migrated refresh tokens from localStorage to HttpOnly cookies, standardized Access Token TTL to 1h, and implemented a secure rotation flow with reuse detection and a proper /logout endpoint.
+- 2026-09-22 — Sync session: Verified completion of Tiers 1-4 and Soft-delete (Feature J). Confirmed remaining path: Refresh-tokens → Forgot-password → Search → Service Worker → Digest → Tests.
 - 2026-09-06 — Completed Tier 4 (Real-time + Social).
   - Implemented threaded community discussions (comments) with recursive rendering and admin moderation.
   - Integrated Server-Sent Events (SSE) for real-time notifications of new reports, comments, and status changes.

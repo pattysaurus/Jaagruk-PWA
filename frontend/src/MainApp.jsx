@@ -6,6 +6,8 @@ import MapPage from './pages/MapPage.jsx';
 import CaptureCamera from './components/CaptureCamera.jsx';
 import { getDraftsCount } from './lib/draftStore.js';
 import DraftFinishDialog from './components/DraftFinishDialog.jsx';
+import { queueReport } from './lib/offlineQueue.js';
+import DigestView from './pages/DigestView.jsx';
 
 /**
  * Map a backend Issue document to the shape the existing JSX expects.
@@ -42,6 +44,8 @@ function normalizeIssue(raw) {
     createdAt: raw.createdAt || 0,
   };
 }
+
+export { normalizeIssue };
 
 /**
  * Derive a short title from the description for the backend.
@@ -155,6 +159,7 @@ const MainApp = () => {
   // refresh doesn't bounce the user back to Home.
   const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
 
   const [activePage, setActivePage] = useState(() => {
     return localStorage.getItem('activePage') || 'home';
@@ -165,6 +170,7 @@ const MainApp = () => {
   });
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
   const [activeCategory, setActiveCategory] = useState('All');
 
   // ===== MASTER/DETAIL STATE =====
@@ -244,6 +250,17 @@ const MainApp = () => {
     return () => window.removeEventListener('jaagruk:drafts-changed', onChange);
   }, [refreshDraftsCount]);
 
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
   // Honour a "complete this draft" handoff that DraftsPage pushes through
   // router state. We open the DraftFinishDialog so the user can fill in
   // category / locality / address / description on top of the captured
@@ -302,21 +319,65 @@ const MainApp = () => {
   useEffect(() => { localStorage.setItem('activePage', activePage); }, [activePage]);
   useEffect(() => { localStorage.setItem('activeTab', activeTab); }, [activeTab]);
 
-  // ========== FETCH ISSUES FROM API ON MOUNT ==========
+  // ========== FETCH ISSUES FROM API ON MOUNT & SEARCH ==========
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    let debounceTimer;
+
+    const fetchIssues = async (query = '') => {
+      if (query) setIsSearching(true);
       try {
-        const data = await api.get('/issues');
+        const data = await api.get('/issues', { q: query });
         if (!cancelled) {
           setIssues(data.map(normalizeIssue).filter(Boolean));
         }
       } catch (err) {
         if (!cancelled) console.warn('Failed to load issues:', err.message);
+      } finally {
+        if (!cancelled) setIsSearching(false);
       }
-    })();
-    return () => { cancelled = true; };
+    };
+
+    // Initial fetch
+    fetchIssues();
+
+    // Setup search debounce
+    const handleSearch = (term) => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        fetchIssues(term);
+      }, 300);
+    };
+
+    // We use a separate effect for searchTerm to avoid complex logic here,
+    // but we define the fetch logic in a way that it can be reused.
+    return () => {
+      cancelled = true;
+      clearTimeout(debounceTimer);
+    };
   }, []);
+
+  // Debounce search term changes
+  useEffect(() => {
+    let debounceTimer;
+    const fetchIssues = async (query = '', category = 'All') => {
+      if (query || category !== 'All') setIsSearching(true);
+      try {
+        const data = await api.get('/issues', { q: query, category });
+        setIssues(data.map(normalizeIssue).filter(Boolean));
+      } catch (err) {
+        console.warn('Search failed:', err.message);
+      } finally {
+        setIsSearching(false);
+      }
+    };
+
+    debounceTimer = setTimeout(() => {
+      fetchIssues(searchTerm, activeCategory);
+    }, 300);
+
+    return () => clearTimeout(debounceTimer);
+  }, [searchTerm, activeCategory]);
 
   // ========== REAL-TIME UPDATES (SSE) ==========
   useEffect(() => {
@@ -639,17 +700,9 @@ const MainApp = () => {
 
   // ========== FILTER & SORT ISSUES ==========
   const getFilteredIssues = () => {
-    let filtered = issues;
-    if (activeCategory !== 'All') filtered = filtered.filter(issue => issue.category === activeCategory);
-    if (searchTerm) {
-      filtered = filtered.filter(issue =>
-        issue.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        issue.locality.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        issue.address.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        issue.category.toLowerCase().includes(searchTerm.toLowerCase())
-      );
-    }
-    return filtered.sort((a, b) => b.upvotes - a.upvotes);
+    // Search and Category filtering are now handled server-side.
+    // We keep the final sort by upvotes for the "Trending" view.
+    return issues.sort((a, b) => b.upvotes - a.upvotes);
   };
 
   const getUserIssues = () => {
@@ -844,6 +897,18 @@ const MainApp = () => {
                 {p.symbol}
               </div>
             ))}
+          </div>
+        )}
+
+        {/* ===== CONNECTIVITY BANNER ===== */}
+        {isOffline && (
+          <div style={{
+            position: 'fixed', top: 0, left: 0, width: '100vw',
+            background: '#f59e0b', color: '#000', textAlign: 'center',
+            padding: '6px 0', fontSize: '12px', fontWeight: '700',
+            zIndex: 10001, pointerEvents: 'none'
+          }}>
+            ⚠️ You are currently offline. Some features may be limited.
           </div>
         )}
 
@@ -1116,7 +1181,7 @@ const MainApp = () => {
             JAAGRUK 🔥
           </div>
 
-          <div style={{ flex: '1', minWidth: '220px', maxWidth: '560px' }}>
+          <div style={{ flex: '1', minWidth: '220px', maxWidth: '560px', position: 'relative' }}>
             <input type="text" value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               placeholder="🔍 Search complaints by category or Delhi locality..."
@@ -1124,12 +1189,21 @@ const MainApp = () => {
               onFocus={(e) => e.target.style.borderColor = '#f43f5e'}
               onBlur={(e) => e.target.style.borderColor = '#374151'}
             />
+            {isSearching && (
+              <div style={{
+                position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)',
+                fontSize: '14px', color: '#f43f5e', pointerEvents: 'none'
+              }}>
+                ⌛
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
             {[
               { label: '🏠 Home', page: 'home' },
               { label: '🗺️ Map', page: 'map' },
+              { label: '📰 Daily Digest', page: 'digest' },
               { label: '📰 News & Facts', page: 'news' },
               { label: 'ℹ️ About Platform', page: 'about' },
               { label: `👤 ${user.username}`, page: 'profile' }
@@ -1255,6 +1329,11 @@ const MainApp = () => {
               COLUMN 1 — MAIN FLUID WORKSPACE
           ============================================================ */}
           <div style={{ minWidth: 0, overflow: 'auto' }}>
+
+            {/* ===== DIGEST PAGE ===== */}
+            {activePage === 'digest' && (
+              <DigestView setSelectedIssueId={setSelectedIssueId} />
+            )}
 
             {/* ===== HOME PAGE ===== */}
             {activePage === 'home' && (

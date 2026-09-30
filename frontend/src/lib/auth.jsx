@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, TOKEN_STORAGE_KEY } from './api.js';
+import { api, TOKEN_STORAGE_KEY, REFRESH_TOKEN_STORAGE_KEY } from './api.js';
 
 const AuthContext = createContext(null);
 
@@ -39,8 +39,8 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('jaagruk:auth-expired', handler);
   }, []);
 
-  const handleAuthResponse = useCallback(({ token, user: u }) => {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  const handleAuthResponse = useCallback(({ accessToken, user: u }) => {
+    localStorage.setItem(TOKEN_STORAGE_KEY, accessToken);
     setUser(u);
   }, []);
 

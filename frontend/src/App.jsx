@@ -11,6 +11,8 @@ import MapPage from './pages/MapPage.jsx';
 import { useAuth } from './lib/auth.jsx';
 import { AdminProtectedRoute } from './components/AdminProtectedRoute.jsx';
 import DraftsPage from './pages/DraftsPage.jsx';
+import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 
 export default function App() {
   return (
@@ -19,6 +21,8 @@ export default function App() {
         {/* Public routes */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/auth" element={<AuthPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
 
         {/* Admin routes */}
         <Route path="/admin" element={<AdminLoginPage />} />
