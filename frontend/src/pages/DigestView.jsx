@@ -64,14 +64,15 @@ const DigestView = ({ setSelectedIssueId }) => {
       display: 'flex',
       flexDirection: 'column',
       gap: '24px',
-      maxWidth: '1400px',
+      maxWidth: '1200px',
       margin: '0 auto',
-      padding: '0 20px',
+      padding: '0 16px',
       width: '100%',
-      boxSizing: 'border-box'
+      boxSizing: 'border-box',
+      minHeight: '100vh'
     }}>
       {/* MAIN COLUMN */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', flex: 1 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
 
         {/* Masthead */}
         <div style={{
@@ -121,7 +122,7 @@ const DigestView = ({ setSelectedIssueId }) => {
             return (
               <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap' }}>
                 {lead.image && (
-                  <img src={lead.image} alt="" style={{ width: '300px', height: '200px', objectFit: 'cover', borderRadius: '8px' }} />
+                  <img src={lead.image} alt="" style={{ width: '100%', maxWidth: '300px', height: 'auto', aspectRatio: '3/2', objectFit: 'cover', borderRadius: '8px' }} />
                 )}
                 <div style={{ flex: 1 }}>
                   <h2 style={{ fontSize: '24px', margin: '0 0 10px 0', color: '#f8fafc' }}>{lead.title || lead.description.substring(0, 60) + '...'}</h2>
@@ -136,9 +137,9 @@ const DigestView = ({ setSelectedIssueId }) => {
                 <button
                   onClick={() => setSelectedIssueId(lead.id)}
                   style={{
-                    position: 'absolute', right: '20px', bottom: '20px',
                     padding: '8px 16px', background: '#f43f5e', color: 'white',
-                    border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold'
+                    border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold',
+                    marginTop: '10px', width: '100%', textAlign: 'center'
                   }}
                 >
                   View Details ↗
